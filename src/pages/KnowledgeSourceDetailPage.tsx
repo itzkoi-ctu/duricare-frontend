@@ -13,6 +13,7 @@ import KnowledgeSubmitModal from '../components/knowledge/KnowledgeSubmitModal';
 import KnowledgeWithdrawModal from '../components/knowledge/KnowledgeWithdrawModal';
 import KnowledgeNewRevisionModal from '../components/knowledge/KnowledgeNewRevisionModal';
 import RevisionProvenanceModal from '../components/knowledge/import/RevisionProvenanceModal';
+import OriginSummaryCard from '../components/knowledge/OriginSummaryCard';
 import PublicationHeadCard from '../components/knowledge/publication/PublicationHeadCard';
 import LoadingState from '../components/LoadingState';
 import ErrorState from '../components/ErrorState';
@@ -1072,6 +1073,15 @@ export default function KnowledgeSourceDetailPage() {
                   </dl>
                 </div>
               </details>
+
+              {/* Origin Summary Card */}
+              {safeRevision && (
+                <OriginSummaryCard
+                  origin={safeRevision.origin}
+                  originHash={safeRevision.originHash}
+                  originReviewStatus={safeRevision.originReviewStatus}
+                />
+              )}
 
               {/* Chunks Action & Controls Bar */}
               {chunks.length > 0 && (

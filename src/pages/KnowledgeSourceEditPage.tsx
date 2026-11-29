@@ -8,9 +8,18 @@ import { useToast } from '../hooks/useToast';
 import { getRevision, saveRevision, parseGovernanceError } from '../api/governance';
 import type { KnowledgeMetadata, KnowledgeChunk, RevisionResponse } from '../types/governance';
 import KnowledgeMetadataForm from '../components/knowledge/KnowledgeMetadataForm';
+import KnowledgeOriginSection from '../components/knowledge/KnowledgeOriginSection';
 import KnowledgeChunkEditor from '../components/knowledge/KnowledgeChunkEditor';
 import LoadingState from '../components/LoadingState';
 import ErrorState from '../components/ErrorState';
+import {
+  INITIAL_ORIGIN_FORM_STATE,
+  ORIGIN_CLASS_CONFIG,
+  buildAndValidateDraftOrigin,
+  hasAnyOriginFormInput,
+  originDeclarationToFormState,
+  type OriginDraftFormState,
+} from '../utils/originValidation';
 
 export default function KnowledgeSourceEditPage() {
   useLanguage();
@@ -25,6 +34,11 @@ export default function KnowledgeSourceEditPage() {
   const [initialRevision, setInitialRevision] = useState<RevisionResponse | null>(null);
 
   const [metadata, setMetadata] = useState<KnowledgeMetadata | null>(null);
+  const [originForm, setOriginForm] = useState<OriginDraftFormState>({
+    ...INITIAL_ORIGIN_FORM_STATE,
+  });
+  const [hadInitialOrigin, setHadInitialOrigin] = useState<boolean>(false);
+  const [includeOrigin, setIncludeOrigin] = useState<boolean>(false);
   const [chunks, setChunks] = useState<KnowledgeChunk[]>([]);
   const [capturedVersion, setCapturedVersion] = useState<number | null>(null);
 
@@ -56,6 +70,10 @@ export default function KnowledgeSourceEditPage() {
         setInitialRevision(rev);
         setCapturedVersion(rev.version);
         setMetadata(rev.metadata);
+        const hasOrigin = Boolean(rev.origin);
+        setHadInitialOrigin(hasOrigin);
+        setIncludeOrigin(hasOrigin);
+        setOriginForm(originDeclarationToFormState(rev.origin));
         setChunks(
           rev.chunks.map(c => ({
             chunkId: c.chunkId,
@@ -82,6 +100,13 @@ export default function KnowledgeSourceEditPage() {
     setIsDirty(true);
     setMetadata(prev => (prev ? updater(prev) : prev));
   };
+
+  const handleOriginChange = (updater: (prev: OriginDraftFormState) => OriginDraftFormState) => {
+    setIsDirty(true);
+    setOriginForm(updater);
+  };
+
+  const shouldSendOrigin = hadInitialOrigin || includeOrigin || hasAnyOriginFormInput(originForm);
 
   const handleChunksChange = (updater: (prev: KnowledgeChunk[]) => KnowledgeChunk[]) => {
     setIsDirty(true);
@@ -144,6 +169,11 @@ export default function KnowledgeSourceEditPage() {
       errors['metadata.proposedTierRationale'] = 'Vui lòng nêu căn cứ đề xuất tầng tri thức.';
     }
 
+    if (shouldSendOrigin) {
+      const originCheck = buildAndValidateDraftOrigin(originForm);
+      Object.assign(errors, originCheck.fieldErrors);
+    }
+
     if (chunks.length > 20) {
       errors['chunks'] = 'Tối đa 20 đoạn kiến thức.';
     }
@@ -167,6 +197,13 @@ export default function KnowledgeSourceEditPage() {
     });
 
     setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      const firstOriginKey = Object.keys(errors).find(k => k.startsWith('origin.'));
+      if (firstOriginKey) {
+        const fieldId = `origin-field-${firstOriginKey.slice('origin.'.length)}`;
+        document.getElementById(fieldId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
     return Object.keys(errors).length === 0;
   };
 
@@ -184,6 +221,10 @@ export default function KnowledgeSourceEditPage() {
     setIsSubmitting(true);
 
     try {
+      const originPayload = shouldSendOrigin
+        ? buildAndValidateDraftOrigin(originForm).payload
+        : undefined;
+
       const updated = await saveRevision(revisionId, {
         version: capturedVersion,
         metadata: {
@@ -208,6 +249,7 @@ export default function KnowledgeSourceEditPage() {
           applicabilityNotes: c.applicabilityNotes?.trim() || null,
           measurementNotes: c.measurementNotes?.trim() || null,
         })),
+        ...(originPayload ? { origin: originPayload } : {}),
       });
 
       showSuccess(t('Lưu bản nháp thành công! (v{0})', [updated.version]));
@@ -452,6 +494,28 @@ export default function KnowledgeSourceEditPage() {
             disabled={isSubmitting}
           />
 
+          {/* Section 1b: Origin Declaration */}
+          <KnowledgeOriginSection
+            value={originForm}
+            onChange={handleOriginChange}
+            fieldErrors={fieldErrors}
+            metadataAuthors={metadata.authors}
+            disabled={isSubmitting}
+            isInheritedProposal={Boolean(
+              initialRevision.baseRevisionId &&
+                initialRevision.revisionNumber > 1 &&
+                initialRevision.origin &&
+                !initialRevision.origin.declarationConfirmed
+            )}
+            isIncluded={shouldSendOrigin}
+            onIncludeChange={val => {
+              if (hadInitialOrigin && !val) return;
+              setIsDirty(true);
+              setIncludeOrigin(val);
+            }}
+            allowOmitToggle={!hadInitialOrigin}
+          />
+
           {/* Section 2: Chunks Editor */}
           <KnowledgeChunkEditor
             chunks={chunks}
@@ -558,6 +622,17 @@ export default function KnowledgeSourceEditPage() {
                     {t('Từ Bản {0}', [initialRevision.revisionNumber - 1])}
                   </span>
                 )}
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/60">
+                <span className="text-gray">{t('Xuất xứ (Origin):')}</span>
+                <span className="text-xs font-medium text-text whitespace-nowrap">
+                  {shouldSendOrigin
+                    ? t(
+                        ORIGIN_CLASS_CONFIG[originForm.originClass || 'UNDETERMINED']?.label ||
+                          'Chưa xác định'
+                      )
+                    : t('Chưa khai báo')}
+                </span>
               </div>
             </div>
           </div>

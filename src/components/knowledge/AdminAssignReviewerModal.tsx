@@ -2,8 +2,19 @@ import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../../i18n';
 import { useLanguage } from '../../i18n/useLanguage';
-import { listReviewerCandidates, assignReviewer, parseGovernanceError } from '../../api/governance';
-import type { RevisionSummary, RevisionResponse, ReviewerCandidate, AssignmentDetail } from '../../types/governance';
+import {
+  listReviewerCandidates,
+  assignReviewer,
+  getRevision,
+  parseGovernanceError,
+} from '../../api/governance';
+import type {
+  RevisionSummary,
+  RevisionResponse,
+  ReviewerCandidate,
+  AssignmentDetail,
+} from '../../types/governance';
+import { ORIGIN_CLASS_CONFIG } from '../../utils/originValidation';
 
 interface AdminAssignReviewerModalProps {
   revision: RevisionSummary | RevisionResponse;
@@ -29,6 +40,9 @@ export default function AdminAssignReviewerModal({
   const [candidates, setCandidates] = useState<ReviewerCandidate[]>([]);
   const [loadingCandidates, setLoadingCandidates] = useState<boolean>(true);
   const [candidateError, setCandidateError] = useState<string | null>(null);
+  const [revisionDetail, setRevisionDetail] = useState<RevisionResponse | null>(
+    'origin' in revision ? revision : null
+  );
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCandidate, setSelectedCandidate] = useState<ReviewerCandidate | null>(null);
@@ -78,6 +92,16 @@ export default function AdminAssignReviewerModal({
           const parsed = parseGovernanceError(err, t('Không thể tải danh sách ứng viên thẩm định.'));
           setCandidateError(parsed.message);
           setLoadingCandidates(false);
+        });
+
+      getRevision(revision.id)
+        .then(detail => {
+          if (isMountedRef.current) {
+            setRevisionDetail(detail);
+          }
+        })
+        .catch(() => {
+          // Optional enrichment only; ignore if unavailable
         });
     } else {
       abortControllerRef.current?.abort();
@@ -272,6 +296,23 @@ export default function AdminAssignReviewerModal({
 
           {/* 2. Candidate Selection Section */}
           <div className="space-y-2.5">
+            {revisionDetail?.origin && (
+              <div className="rounded-lg border border-border bg-bg/60 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span aria-hidden="true" className="material-symbols-outlined text-base text-[#1f5ca9]">
+                    verified_user
+                  </span>
+                  <span className="font-semibold text-text">
+                    {t('Xuất xứ:')} {t(ORIGIN_CLASS_CONFIG[revisionDetail.origin.originClass]?.label || revisionDetail.origin.originClass)}
+                  </span>
+                </div>
+                {revisionDetail.origin.originalExpertUserId !== null && (
+                  <span className="font-mono text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded border border-amber-200 dark:border-amber-800">
+                    {t('Loại trừ tác giả gốc ID #{0}', [revisionDetail.origin.originalExpertUserId])}
+                  </span>
+                )}
+              </div>
+            )}
             <label className="block text-xs font-semibold text-text">
               {t('Chọn chuyên gia')} <span className="text-red-500">*</span>
             </label>
@@ -315,15 +356,20 @@ export default function AdminAssignReviewerModal({
               <div className="max-h-52 overflow-y-auto space-y-2 pr-0.5">
                 {filteredCandidates.map(c => {
                   const isSelected = selectedCandidate?.userId === c.userId;
+                  const isOriginAuthorConflict =
+                    typeof revisionDetail?.origin?.originalExpertUserId === 'number' &&
+                    revisionDetail.origin.originalExpertUserId === c.userId;
                   return (
                     <label
                       key={c.userId}
                       data-testid={`candidate-option-${c.userId}`}
-                      onClick={() => setSelectedCandidate(c)}
-                      className={`flex items-start justify-between p-3.5 rounded-lg cursor-pointer transition-all ${
-                        isSelected
-                          ? 'border-2 border-[#1f5ca9] dark:border-[#60a5fa] bg-blue-50/50 dark:bg-blue-950/40 shadow-xs'
-                          : 'border border-border bg-surface hover:border-slate-300 dark:hover:border-slate-600 hover:bg-surface-hover'
+                      onClick={() => !isOriginAuthorConflict && setSelectedCandidate(c)}
+                      className={`flex items-start justify-between p-3.5 rounded-lg transition-all ${
+                        isOriginAuthorConflict
+                          ? 'border border-red-200 bg-red-50/60 dark:bg-red-950/25 dark:border-red-800 cursor-not-allowed opacity-75'
+                          : isSelected
+                          ? 'border-2 border-[#1f5ca9] dark:border-[#60a5fa] bg-blue-50/50 dark:bg-blue-950/40 shadow-xs cursor-pointer'
+                          : 'border border-border bg-surface hover:border-slate-300 dark:hover:border-slate-600 hover:bg-surface-hover cursor-pointer'
                       }`}
                     >
                       <div className="flex items-start gap-3 min-w-0">
@@ -332,12 +378,20 @@ export default function AdminAssignReviewerModal({
                           name="candidate-selection"
                           value={c.userId}
                           checked={isSelected}
-                          onChange={() => setSelectedCandidate(c)}
+                          disabled={isOriginAuthorConflict}
+                          onChange={() => !isOriginAuthorConflict && setSelectedCandidate(c)}
                           className="mt-1 w-4 h-4 text-[#1f5ca9] dark:text-[#60a5fa] focus:ring-[#1f5ca9] border-border shrink-0"
                         />
                         <div className="space-y-0.5 min-w-0">
-                          <div className="text-xs sm:text-sm font-semibold text-text truncate">
-                            {c.fullName}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs sm:text-sm font-semibold text-text truncate">
+                              {c.fullName}
+                            </span>
+                            {isOriginAuthorConflict && (
+                              <span className="inline-flex items-center h-6 px-2 rounded-[6px] text-[11px] font-medium bg-red-100 text-red-800 border border-red-300 dark:bg-red-950/60 dark:text-red-200 dark:border-red-800 whitespace-nowrap">
+                                {t('Trùng tác giả gốc (Xung đột lợi ích)')}
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs sm:text-[13px] text-text-muted break-words leading-relaxed">
                             {t('Đơn vị')}: {c.affiliation || t('Chưa cập nhật đơn vị')}

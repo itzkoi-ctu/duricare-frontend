@@ -29,6 +29,12 @@ import {
   TOPIC_CONFIG,
   GROWTH_STAGE_CONFIG,
 } from '../../../utils/governanceStatus';
+import KnowledgeOriginSection from '../KnowledgeOriginSection';
+import {
+  buildAndValidateDraftOrigin,
+  hasAnyOriginFormInput,
+  type OriginDraftFormState,
+} from '../../../utils/originValidation';
 
 export interface ChunkEditorState {
   chunk: ChunkInput;
@@ -39,6 +45,10 @@ export interface ChunkEditorState {
 interface ImportChunkEditorProps {
   metadata: KnowledgeMetadata;
   onMetadataChange: (meta: KnowledgeMetadata) => void;
+  originForm?: OriginDraftFormState;
+  onOriginFormChange?: (updater: (prev: OriginDraftFormState) => OriginDraftFormState) => void;
+  includeOrigin?: boolean;
+  onIncludeOriginChange?: (included: boolean) => void;
   chunks: ChunkEditorState[];
   onChunksChange: (updater: (prev: ChunkEditorState[]) => ChunkEditorState[]) => void;
   extraction: Extraction | null;
@@ -102,6 +112,10 @@ export function initializeChunksFromProposals(
 export default function ImportChunkEditor({
   metadata,
   onMetadataChange,
+  originForm,
+  onOriginFormChange,
+  includeOrigin = false,
+  onIncludeOriginChange,
   chunks,
   onChunksChange,
   reviewConfirmed,
@@ -320,6 +334,13 @@ export default function ImportChunkEditor({
       validationErrors.push(`${t('Mảnh')} #${i + 1}: ${t('Trạng thái "Đã kiểm chứng" yêu cầu phải có thông tin vị trí trích dẫn (locator).')}`);
     }
   });
+
+  if (originForm && (includeOrigin || hasAnyOriginFormInput(originForm))) {
+    const originCheck = buildAndValidateDraftOrigin(originForm);
+    for (const msg of Object.values(originCheck.fieldErrors)) {
+      validationErrors.push(t(msg));
+    }
+  }
 
   const canProceed = validationErrors.length === 0 && reviewConfirmed && !disabled;
 
@@ -799,6 +820,20 @@ export default function ImportChunkEditor({
           })}
         </div>
       </div>
+
+      {/* SECTION 2B: Origin Declaration */}
+      {originForm && onOriginFormChange && (
+        <KnowledgeOriginSection
+          value={originForm}
+          onChange={onOriginFormChange}
+          fieldErrors={fieldErrors}
+          metadataAuthors={metadata.authors}
+          disabled={disabled}
+          isIncluded={includeOrigin}
+          onIncludeChange={onIncludeOriginChange}
+          allowOmitToggle
+        />
+      )}
 
       {/* SECTION 3: Review Confirmation & Proceed */}
       <div className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-4">

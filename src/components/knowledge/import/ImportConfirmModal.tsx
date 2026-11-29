@@ -15,6 +15,11 @@ import type { KnowledgeMetadata } from '../../../types/governance';
 import type { ChunkEditorState } from './ImportChunkEditor';
 import { confirmImportDraft, parseImportError, type ParsedImportError } from '../../../api/import';
 import { SOURCE_TYPE_CONFIG } from '../../../utils/governanceStatus';
+import {
+  AUTHOR_STATE_CONFIG,
+  ORIGIN_CLASS_CONFIG,
+  normalizeOriginText,
+} from '../../../utils/originValidation';
 
 interface ImportConfirmModalProps {
   isOpen: boolean;
@@ -25,6 +30,7 @@ interface ImportConfirmModalProps {
   chunks: ChunkEditorState[];
   onConfirmSuccess: (receipt: ConfirmReceipt) => void;
   onRecordOutcome?: (outcome: 'uncertain' | 'error' | 'success', fieldErrors?: Record<string, string>) => void;
+  onRegenerateRequestId?: () => void;
 }
 
 export default function ImportConfirmModal({
@@ -36,6 +42,7 @@ export default function ImportConfirmModal({
   chunks,
   onConfirmSuccess,
   onRecordOutcome,
+  onRegenerateRequestId,
 }: ImportConfirmModalProps) {
   useLanguage();
   const [submitting, setSubmitting] = useState(false);
@@ -138,6 +145,19 @@ export default function ImportConfirmModal({
             <span className="text-gray font-medium">{t('Tổng ký tự các mảnh:')}</span>
             <span className="font-semibold text-text">{totalCharacters.toLocaleString()} {t('ký tự')}</span>
           </div>
+          <div className="flex justify-between py-1 border-b border-border/60">
+            <span className="text-gray font-medium">{t('Xuất xứ tri thức:')}</span>
+            <span className="font-semibold text-text text-right max-w-xs truncate">
+              {preparedRequest.origin
+                ? `${t(ORIGIN_CLASS_CONFIG[preparedRequest.origin.originClass]?.label || preparedRequest.origin.originClass)} · ${
+                    preparedRequest.origin.authorState === 'NAMED' &&
+                    normalizeOriginText(preparedRequest.origin.publicAuthorName)
+                      ? normalizeOriginText(preparedRequest.origin.publicAuthorName)
+                      : t(AUTHOR_STATE_CONFIG[preparedRequest.origin.authorState]?.label || preparedRequest.origin.authorState)
+                  }`
+                : t('Chưa khai báo (lưu nháp nội bộ)')}
+            </span>
+          </div>
           <div className="flex justify-between py-1">
             <span className="text-gray font-medium">{t('Mã yêu cầu (requestId):')}</span>
             <span className="font-mono text-[11px] text-gray truncate max-w-[200px]" title={preparedRequest.requestId}>
@@ -179,6 +199,25 @@ export default function ImportConfirmModal({
                 ))}
               </ul>
             )}
+            {confirmError.status === 409 &&
+              confirmError.code === 'idempotency_conflict' &&
+              onRegenerateRequestId && (
+                <div className="pt-2 border-t border-coral/20 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px]">
+                    {t('Khai báo xuất xứ hoặc nội dung đã thay đổi so với yêu cầu trước cùng requestId.')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmError(null);
+                      onRegenerateRequestId();
+                    }}
+                    className="min-h-9 px-3 rounded-lg bg-coral text-white text-xs font-semibold hover:opacity-95 transition whitespace-nowrap"
+                  >
+                    {t('Tạo requestId mới để thử lại')}
+                  </button>
+                </div>
+              )}
           </div>
         )}
 

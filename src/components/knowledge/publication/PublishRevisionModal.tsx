@@ -10,6 +10,7 @@ import type {
   IndeterminateOperation,
 } from '../../../types/publication';
 import type { RevisionResponse, DecisionDetail } from '../../../types/governance';
+import OriginPublicPreviewCard from './OriginPublicPreviewCard';
 
 interface PublishRevisionModalProps {
   sourceId: string;
@@ -402,6 +403,9 @@ export default function PublishRevisionModal({
                 <span className="tabular-nums">{reason.length} / 4000</span>
               </div>
             </div>
+
+            {/* Public Origin Disclosure Preview */}
+            <OriginPublicPreviewCard origin={revision.origin} />
 
             {/* Consent Panel */}
             <div className="border border-blue-200 dark:border-blue-900 bg-[#eff4ff] dark:bg-blue-950/30 rounded-xl p-4 space-y-2.5">

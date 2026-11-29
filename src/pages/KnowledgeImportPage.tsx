@@ -17,7 +17,13 @@ import type {
   Binding,
   FrozenConfirmRecord,
 } from '../types/import';
-import type { KnowledgeMetadata, SourceType, Topic } from '../types/governance';
+import type { KnowledgeMetadata, OriginDeclaration, SourceType, Topic } from '../types/governance';
+import {
+  INITIAL_ORIGIN_FORM_STATE,
+  buildAndValidateDraftOrigin,
+  hasAnyOriginFormInput,
+  type OriginDraftFormState,
+} from '../utils/originValidation';
 import {
   getImportCapabilities,
   deleteImportPreview,
@@ -51,7 +57,11 @@ const DEFAULT_METADATA: KnowledgeMetadata = {
   proposedTierRationale: null,
 };
 
-function computeContentSignature(meta: KnowledgeMetadata, chunkStates: ChunkEditorState[]): string {
+function computeContentSignature(
+  meta: KnowledgeMetadata,
+  chunkStates: ChunkEditorState[],
+  origin?: OriginDeclaration
+): string {
   return JSON.stringify({
     title: meta.title,
     sourceType: meta.sourceType,
@@ -62,6 +72,7 @@ function computeContentSignature(meta: KnowledgeMetadata, chunkStates: ChunkEdit
     sourceUrl: meta.sourceUrl,
     evidenceReference: meta.evidenceReference,
     provenanceNotes: meta.provenanceNotes,
+    origin: origin ?? null,
     chunks: chunkStates.map(c => ({
       title: c.chunk.title,
       topic: c.chunk.topic,
@@ -89,6 +100,10 @@ export default function KnowledgeImportPage() {
 
   const [activeSession, setActiveSession] = useState<PreviewSession | null>(null);
   const [metadata, setMetadata] = useState<KnowledgeMetadata>(DEFAULT_METADATA);
+  const [originForm, setOriginForm] = useState<OriginDraftFormState>({
+    ...INITIAL_ORIGIN_FORM_STATE,
+  });
+  const [includeOrigin, setIncludeOrigin] = useState<boolean>(false);
   const [chunks, setChunks] = useState<ChunkEditorState[]>([]);
   const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -184,6 +199,8 @@ export default function KnowledgeImportPage() {
 
     const initialChunks = initializeChunksFromProposals(session.proposals, session.extraction);
     setChunks(initialChunks);
+    setOriginForm({ ...INITIAL_ORIGIN_FORM_STATE });
+    setIncludeOrigin(false);
     setReviewConfirmed(false);
     setFieldErrors({});
     setViewTab('editor');
@@ -206,35 +223,25 @@ export default function KnowledgeImportPage() {
     handleUploadSuccess(session);
   };
 
-  const handleProceedToConfirm = () => {
-    if (!activeSession) return;
-    // Guard against unselected required classifications
-    if (!metadata.sourceType || !String(metadata.sourceType).trim()) return;
-    if (chunks.some(c => !c.chunk.topic || !String(c.chunk.topic).trim())) return;
+  const buildConfirmPayload = (overrideRequestId?: string): {
+    originPayload?: OriginDeclaration;
+    contentSignature: string;
+    preparedRequest: ConfirmRequest;
+  } | null => {
+    if (!activeSession) return null;
 
-    setFieldErrors({});
-
-    const currentSig = computeContentSignature(metadata, chunks);
-    const existingRecord = frozenConfirmRecords[activeSession.id];
-
-    // If an existing unresolved record exists (e.g. uncertain outcome from prior attempt)
-    // or if the content signature has not changed, reuse the exact frozen record and requestId
-    if (existingRecord) {
-      if (existingRecord.outcome === 'uncertain') {
-        // Idempotent replay: preserve the original importId, requestId, and body until outcome is resolved
-        setIsConfirmModalOpen(true);
-        return;
+    const shouldSendOrigin = includeOrigin || hasAnyOriginFormInput(originForm);
+    let originPayload: OriginDeclaration | undefined;
+    if (shouldSendOrigin) {
+      const originCheck = buildAndValidateDraftOrigin(originForm);
+      if (Object.keys(originCheck.fieldErrors).length > 0 || !originCheck.payload) {
+        setFieldErrors(originCheck.fieldErrors);
+        return null;
       }
-      if (
-        existingRecord.version === activeSession.version &&
-        existingRecord.contentSignature === currentSig
-      ) {
-        setIsConfirmModalOpen(true);
-        return;
-      }
+      originPayload = originCheck.payload;
     }
 
-    // Otherwise, generate a fresh requestId and freeze new request payload
+    const contentSignature = computeContentSignature(metadata, chunks, originPayload);
     const bindings: Binding[] = chunks.map(c => ({
       clientChunkKey: c.chunk.clientChunkKey,
       selectedSpans: c.selectedSpans,
@@ -242,7 +249,7 @@ export default function KnowledgeImportPage() {
     }));
 
     const preparedRequest: ConfirmRequest = {
-      requestId: generateUUID(),
+      requestId: overrideRequestId || generateUUID(),
       version: activeSession.version,
       reviewConfirmed: true,
       metadata: {
@@ -254,14 +261,46 @@ export default function KnowledgeImportPage() {
         topic: c.chunk.topic as Topic,
       })),
       bindings,
+      ...(originPayload ? { origin: originPayload } : {}),
     };
+
+    return { originPayload, contentSignature, preparedRequest };
+  };
+
+  const handleProceedToConfirm = () => {
+    if (!activeSession) return;
+    // Guard against unselected required classifications
+    if (!metadata.sourceType || !String(metadata.sourceType).trim()) return;
+    if (chunks.some(c => !c.chunk.topic || !String(c.chunk.topic).trim())) return;
+
+    setFieldErrors({});
+
+    const built = buildConfirmPayload();
+    if (!built) return;
+
+    const existingRecord = frozenConfirmRecords[activeSession.id];
+
+    // Preserve frozen requestId when retrying uncertain attempts or identical content signature
+    if (existingRecord) {
+      if (existingRecord.outcome === 'uncertain') {
+        setIsConfirmModalOpen(true);
+        return;
+      }
+      if (
+        existingRecord.version === activeSession.version &&
+        existingRecord.contentSignature === built.contentSignature
+      ) {
+        setIsConfirmModalOpen(true);
+        return;
+      }
+    }
 
     const newRecord: FrozenConfirmRecord = {
       importId: activeSession.id,
       version: activeSession.version,
-      requestId: preparedRequest.requestId,
-      contentSignature: currentSig,
-      preparedRequest,
+      requestId: built.preparedRequest.requestId,
+      contentSignature: built.contentSignature,
+      preparedRequest: built.preparedRequest,
       inFlight: false,
     };
 
@@ -270,6 +309,23 @@ export default function KnowledgeImportPage() {
       [activeSession.id]: newRecord,
     }));
     setIsConfirmModalOpen(true);
+  };
+
+  const handleRegenerateConfirmRequestId = () => {
+    if (!activeSession) return;
+    const built = buildConfirmPayload(generateUUID());
+    if (!built) return;
+    setFrozenConfirmRecords(prev => ({
+      ...prev,
+      [activeSession.id]: {
+        importId: activeSession.id,
+        version: activeSession.version,
+        requestId: built.preparedRequest.requestId,
+        contentSignature: built.contentSignature,
+        preparedRequest: built.preparedRequest,
+        inFlight: false,
+      },
+    }));
   };
 
   const handleRecordOutcome = (
@@ -504,6 +560,10 @@ export default function KnowledgeImportPage() {
               <ImportChunkEditor
                 metadata={metadata}
                 onMetadataChange={setMetadata}
+                originForm={originForm}
+                onOriginFormChange={setOriginForm}
+                includeOrigin={includeOrigin}
+                onIncludeOriginChange={setIncludeOrigin}
                 chunks={chunks}
                 onChunksChange={setChunks}
                 extraction={activeSession.extraction}
@@ -530,6 +590,7 @@ export default function KnowledgeImportPage() {
           chunks={chunks}
           onConfirmSuccess={handleConfirmSuccess}
           onRecordOutcome={handleRecordOutcome}
+          onRegenerateRequestId={handleRegenerateConfirmRequestId}
         />
       )}
 
