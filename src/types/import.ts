@@ -7,12 +7,13 @@
 import type {
   GrowthStage,
   KnowledgeMetadata,
+  OriginDeclaration,
   SourceType,
   Topic,
   CreatedResponse,
 } from './governance';
 
-export type { GrowthStage, KnowledgeMetadata, SourceType, Topic, CreatedResponse };
+export type { GrowthStage, KnowledgeMetadata, OriginDeclaration, SourceType, Topic, CreatedResponse };
 
 export type WarningCode =
   | 'PDF_READING_ORDER_REVIEW'
@@ -141,6 +142,7 @@ export interface ConfirmRequest {
   metadata: KnowledgeMetadata;
   chunks: ChunkInput[];
   bindings: Binding[];
+  origin?: OriginDeclaration;
 }
 
 export interface ChunkMapping {

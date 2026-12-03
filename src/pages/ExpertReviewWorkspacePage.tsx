@@ -14,10 +14,15 @@ import type {
 import AssignmentStatusBadge from '../components/knowledge/AssignmentStatusBadge';
 import DecisionOutcomeBadge from '../components/knowledge/DecisionOutcomeBadge';
 import KnowledgeTierBadge from '../components/knowledge/KnowledgeTierBadge';
+import OriginSummaryCard from '../components/knowledge/OriginSummaryCard';
 import ExpertDecisionConfirmModal from '../components/knowledge/ExpertDecisionConfirmModal';
 import LoadingState from '../components/LoadingState';
 import ErrorState from '../components/ErrorState';
 import { SOURCE_TYPE_CONFIG, TOPIC_CONFIG, GROWTH_STAGE_CONFIG } from '../utils/governanceStatus';
+import {
+  isValidOriginHash,
+  validateOriginApprovalBinding,
+} from '../utils/originValidation';
 
 function formatDate(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -50,6 +55,7 @@ export default function ExpertReviewWorkspacePage() {
   const [checkedSource, setCheckedSource] = useState(false);
   const [checkedFaithfulness, setCheckedFaithfulness] = useState(false);
   const [checkedApplicability, setCheckedApplicability] = useState(false);
+  const [checkedOrigin, setCheckedOrigin] = useState(false);
 
   const [outcome, setOutcome] = useState<DecisionOutcome>('APPROVED');
   const [assessedTier, setAssessedTier] = useState<Tier>('B');
@@ -100,6 +106,7 @@ export default function ExpertReviewWorkspacePage() {
     setCheckedSource(false);
     setCheckedFaithfulness(false);
     setCheckedApplicability(false);
+    setCheckedOrigin(false);
     setOutcome('APPROVED');
     setAssessedTier(proposedTier && proposedTier !== 'UNKNOWN' ? proposedTier : 'B');
     setTierRationale('');
@@ -157,7 +164,12 @@ export default function ExpertReviewWorkspacePage() {
         throw new Error('Received mismatched assignment data from server');
       }
 
-      setAssignment(data);
+      setAssignment(prev => {
+        if (prev && prev.revision?.originHash !== data.revision?.originHash) {
+          setCheckedOrigin(false);
+        }
+        return data;
+      });
       if (data.status === 'ACTIVE') {
         setMustVerifyReload(false);
       } else if (data.status === 'COMPLETED' || data.status === 'CANCELLED') {
@@ -289,6 +301,11 @@ export default function ExpertReviewWorkspacePage() {
 
   let isDecisionFormValid = false;
   const formValidationErrors: string[] = [];
+  const originReadyForApprovalCheck = validateOriginApprovalBinding(
+    revision.origin,
+    revision.originHash,
+    true
+  );
 
   if (isActive && isAssignedExpert) {
     if (!noConflictConfirmed) {
@@ -308,6 +325,14 @@ export default function ExpertReviewWorkspacePage() {
       }
       if (!checkedApplicability) {
         formValidationErrors.push(t('Phê duyệt yêu cầu xác nhận tính khả thi và điều kiện áp dụng thực tế.'));
+      }
+      const originBinding = validateOriginApprovalBinding(
+        revision.origin,
+        revision.originHash,
+        checkedOrigin
+      );
+      for (const issue of originBinding.issues) {
+        formValidationErrors.push(t(issue));
       }
       if (assessedTier === 'UNKNOWN') {
         formValidationErrors.push(t('Phê duyệt bắt buộc phải xác nhận tầng tri thức cụ thể (Tầng A–E), không được để Chưa phân tầng.'));
@@ -344,6 +369,8 @@ export default function ExpertReviewWorkspacePage() {
       checkedSource,
       checkedFaithfulness,
       checkedApplicability,
+      checkedOrigin,
+      originHash: isValidOriginHash(revision.originHash) ? revision.originHash : null,
       chunkComments: formattedChunkComments,
     };
   };
@@ -558,6 +585,14 @@ export default function ExpertReviewWorkspacePage() {
           </details>
         </div>
       </div>
+
+      {/* ORIGIN & AUTHORSHIP DISCLOSURE CARD (Mandatory inspection before approval) */}
+      <OriginSummaryCard
+        origin={revision.origin}
+        originHash={revision.originHash}
+        originReviewStatus={revision.originReviewStatus}
+        currentReviewerUserId={user?.id ?? assignment.reviewerUserId ?? null}
+      />
 
       {/* TWO COLUMN OPERATIONAL LAYOUT (65% / 35%) */}
       <div className="workspace-layout grid grid-cols-1 lg:grid-cols-[minmax(0,13fr)_minmax(0,7fr)] gap-6 mt-6 items-start">
@@ -855,6 +890,20 @@ export default function ExpertReviewWorkspacePage() {
                         {t('Phù hợp với điều kiện sinh thái canh tác sầu riêng.')}
                       </span>
                     </label>
+
+                    <label className="min-h-11 flex items-start gap-2 pt-1.5 border-t border-border/60 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        data-testid="checklist-origin"
+                        checked={checkedOrigin}
+                        onChange={e => setCheckedOrigin(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded text-[#1f5ca9] border-gray focus:ring-[#00afef]/30 focus:ring-offset-0 shrink-0"
+                      />
+                      <span className="text-xs text-text leading-tight">
+                        <strong className="font-semibold text-text">{t('Đối chiếu xuất xứ & quyền tác giả')}: </strong>
+                        {t('Đã kiểm tra lớp nguồn, bằng chứng gốc và trạng thái công bố tên.')}
+                      </span>
+                    </label>
                   </div>
                 </div>
 
@@ -1051,6 +1100,23 @@ export default function ExpertReviewWorkspacePage() {
                 )}
 
                 {/* Validation Errors Box */}
+                {!originReadyForApprovalCheck.canApprove && (
+                  <div
+                    data-testid="origin-legacy-approval-block-notice"
+                    className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 text-xs space-y-1"
+                  >
+                    <p className="font-semibold flex items-center gap-1.5">
+                      <span aria-hidden="true" className="material-symbols-outlined text-sm text-amber-600">
+                        info
+                      </span>
+                      <span>{t('Chưa đủ điều kiện xuất xứ để Phê duyệt')}</span>
+                    </p>
+                    <p className="text-[11px] leading-relaxed">
+                      {t('Hồ sơ kế thừa hoặc thiếu mã hash xuất xứ chưa thể Phê duyệt trực tiếp. Vui lòng chọn “Yêu cầu chỉnh sửa” để tác giả bổ sung xuất xứ ở bản nháp.')}
+                    </p>
+                  </div>
+                )}
+
                 {formValidationErrors.length > 0 && (
                   <div className="p-3 rounded-lg border border-coral/30 bg-coral/10 text-coral space-y-1 text-xs">
                     <span className="font-semibold block">{t('Vui lòng hoàn thiện yêu cầu')}:</span>

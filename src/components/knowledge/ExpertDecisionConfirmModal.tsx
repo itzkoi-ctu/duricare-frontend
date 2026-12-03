@@ -5,6 +5,7 @@ import { useLanguage } from '../../i18n/useLanguage';
 import { submitDecision, parseGovernanceError } from '../../api/governance';
 import type { AssignmentDetail, DecisionRequest, DecisionResponse } from '../../types/governance';
 import { TIER_CONFIG } from '../../utils/governanceStatus';
+import { validateOriginApprovalBinding } from '../../utils/originValidation';
 import DecisionOutcomeBadge from './DecisionOutcomeBadge';
 import KnowledgeTierBadge from './KnowledgeTierBadge';
 
@@ -237,6 +238,10 @@ export default function ExpertDecisionConfirmModal({
         }
         openRevVersionRef.current = freshAssignment.revision.version;
         openAssignVersionRef.current = freshAssignment.version;
+        if (freshAssignment.revision.originHash !== assignment.revision.originHash) {
+          onClose();
+          return;
+        }
       } else {
         openRevVersionRef.current = assignment.revision.version;
         openAssignVersionRef.current = assignment.version;
@@ -253,8 +258,23 @@ export default function ExpertDecisionConfirmModal({
     }
   };
 
+  const approvalOriginBinding =
+    decisionData.outcome === 'APPROVED'
+      ? validateOriginApprovalBinding(
+          assignment.revision.origin,
+          assignment.revision.originHash,
+          Boolean(decisionData.checkedOrigin)
+        )
+      : null;
+  const approvalHashMismatch =
+    decisionData.outcome === 'APPROVED' &&
+    decisionData.originHash !== (assignment.revision.originHash ?? null);
+  const approvalOriginBlocked = Boolean(
+    approvalOriginBinding && (!approvalOriginBinding.canApprove || approvalHashMismatch)
+  );
+
   const handleConfirmDecision = async () => {
-    if (versionMismatch || isSubmitting || mustVerifyReload) return;
+    if (versionMismatch || isSubmitting || mustVerifyReload || approvalOriginBlocked) return;
 
     abortControllerRef.current?.abort();
     const controller = new AbortController();
@@ -290,6 +310,7 @@ export default function ExpertDecisionConfirmModal({
       const errObj = err as { response?: unknown; code?: string };
       const isConflict =
         parsed.status === 409 ||
+        parsed.code === 'origin_changed' ||
         parsed.code?.includes('conflict') ||
         parsed.code?.includes('assignment_changed') ||
         parsed.code?.includes('decision_exists') ||
@@ -412,6 +433,26 @@ export default function ExpertDecisionConfirmModal({
                 </span>
               </div>
             )}
+
+            <div className="border-t border-border/60 pt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-gray">{t('Đối chiếu xuất xứ (Origin)')}:</span>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`inline-flex items-center h-6 px-2 rounded-[6px] text-[11px] font-medium whitespace-nowrap ${
+                    decisionData.checkedOrigin
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                      : 'bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  {decisionData.checkedOrigin ? t('Đã đối chiếu') : t('Chưa tích')}
+                </span>
+                {decisionData.originHash && (
+                  <span className="font-mono text-[11px] text-gray">
+                    {decisionData.originHash.slice(0, 12)}…
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
 
           {/* Approved neutral information notice */}
@@ -423,6 +464,29 @@ export default function ExpertDecisionConfirmModal({
               {t('Quyết định lưu lịch sử và không sửa trực tiếp sau khi gửi.')}
             </p>
           </div>
+
+          {/* Missing/Invalid Origin Approval Block Banner */}
+          {approvalOriginBlocked && approvalOriginBinding && (
+            <div
+              data-testid="decision-origin-block-banner"
+              className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 space-y-1.5 text-xs"
+            >
+              <div className="flex items-center gap-2 font-bold">
+                <span aria-hidden="true" className="material-symbols-outlined text-base shrink-0">
+                  gpp_maybe
+                </span>
+                <span>{t('Chưa đủ điều kiện xuất xứ để Phê duyệt')}</span>
+              </div>
+              <ul className="list-disc list-inside text-[11px] space-y-0.5">
+                {approvalOriginBinding.issues.map((issue, idx) => (
+                  <li key={idx}>{t(issue)}</li>
+                ))}
+                {approvalHashMismatch && (
+                  <li>{t('Mã hash xuất xứ không khớp với phiên bản đang thẩm định.')}</li>
+                )}
+              </ul>
+            </div>
+          )}
 
           {/* Version Mismatch Warning */}
           {versionMismatch && (
@@ -470,10 +534,11 @@ export default function ExpertDecisionConfirmModal({
                 </span>
               </div>
               <p className="leading-relaxed">
-                {error ||
-                  t(
-                    'Nhiệm vụ hoặc phiên bản có thay đổi chưa xác định. Vui lòng tải lại và xác nhận trạng thái trước khi tiếp tục.'
-                  )}
+                {error
+                  ? t(error)
+                  : t(
+                      'Nhiệm vụ hoặc phiên bản có thay đổi chưa xác định. Vui lòng tải lại và xác nhận trạng thái trước khi tiếp tục.'
+                    )}
               </p>
               {mustVerifyReload && onReload && (
                 <div className="pt-1">
@@ -509,7 +574,7 @@ export default function ExpertDecisionConfirmModal({
             type="button"
             data-testid="confirm-decision-submit-button"
             onClick={handleConfirmDecision}
-            disabled={versionMismatch || isSubmitting || isReloading || mustVerifyReload}
+            disabled={versionMismatch || isSubmitting || isReloading || mustVerifyReload || approvalOriginBlocked}
             className="w-full sm:w-auto h-11 min-h-[44px] px-5 rounded-lg bg-[#1f5ca9] hover:bg-[#184988] text-white text-sm font-semibold hover:opacity-95 disabled:opacity-40 cursor-pointer shadow-xs inline-flex items-center justify-center gap-2 transition-colors"
           >
             {isSubmitting ? (

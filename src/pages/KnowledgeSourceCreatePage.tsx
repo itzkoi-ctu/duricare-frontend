@@ -6,7 +6,14 @@ import { useToast } from '../hooks/useToast';
 import { createSource, parseGovernanceError } from '../api/governance';
 import type { KnowledgeMetadata, KnowledgeChunk, CreateSourceRequest } from '../types/governance';
 import KnowledgeMetadataForm from '../components/knowledge/KnowledgeMetadataForm';
+import KnowledgeOriginSection from '../components/knowledge/KnowledgeOriginSection';
 import KnowledgeChunkEditor from '../components/knowledge/KnowledgeChunkEditor';
+import {
+  INITIAL_ORIGIN_FORM_STATE,
+  buildAndValidateDraftOrigin,
+  hasAnyOriginFormInput,
+  type OriginDraftFormState,
+} from '../utils/originValidation';
 
 const initialMetadata: KnowledgeMetadata = {
   title: '',
@@ -28,10 +35,16 @@ export default function KnowledgeSourceCreatePage() {
   const { showSuccess, showError } = useToast();
 
   const [metadata, setMetadata] = useState<KnowledgeMetadata>(initialMetadata);
+  const [originForm, setOriginForm] = useState<OriginDraftFormState>({
+    ...INITIAL_ORIGIN_FORM_STATE,
+  });
+  const [includeOrigin, setIncludeOrigin] = useState<boolean>(false);
   const [chunks, setChunks] = useState<KnowledgeChunk[]>([]);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const shouldSendOrigin = includeOrigin || hasAnyOriginFormInput(originForm);
 
   // Validate on client before sending to save bandwidth and improve UX
   const validate = (): boolean => {
@@ -70,6 +83,11 @@ export default function KnowledgeSourceCreatePage() {
       errors['metadata.proposedTierRationale'] = 'Vui lòng nêu căn cứ đề xuất tầng tri thức.';
     }
 
+    if (shouldSendOrigin) {
+      const originCheck = buildAndValidateDraftOrigin(originForm);
+      Object.assign(errors, originCheck.fieldErrors);
+    }
+
     if (chunks.length > 20) {
       errors['chunks'] = 'Tối đa 20 đoạn kiến thức.';
     }
@@ -93,6 +111,13 @@ export default function KnowledgeSourceCreatePage() {
     });
 
     setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      const firstOriginKey = Object.keys(errors).find(k => k.startsWith('origin.'));
+      if (firstOriginKey) {
+        const fieldId = `origin-field-${firstOriginKey.slice('origin.'.length)}`;
+        document.getElementById(fieldId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
     return Object.keys(errors).length === 0;
   };
 
@@ -108,6 +133,10 @@ export default function KnowledgeSourceCreatePage() {
     setIsSubmitting(true);
 
     try {
+      const originPayload = shouldSendOrigin
+        ? buildAndValidateDraftOrigin(originForm).payload
+        : undefined;
+
       const request: CreateSourceRequest = {
         metadata: {
           ...metadata,
@@ -131,6 +160,7 @@ export default function KnowledgeSourceCreatePage() {
           applicabilityNotes: c.applicabilityNotes?.trim() || null,
           measurementNotes: c.measurementNotes?.trim() || null,
         })),
+        ...(originPayload ? { origin: originPayload } : {}),
       };
 
       const res = await createSource(request);
@@ -148,7 +178,8 @@ export default function KnowledgeSourceCreatePage() {
     }
   };
 
-  const hasUnsavedChanges = Boolean(metadata.title.trim()) || chunks.length > 0;
+  const hasUnsavedChanges =
+    Boolean(metadata.title.trim()) || chunks.length > 0 || shouldSendOrigin;
 
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -230,6 +261,18 @@ export default function KnowledgeSourceCreatePage() {
         onChange={setMetadata}
         fieldErrors={fieldErrors}
         disabled={isSubmitting}
+      />
+
+      {/* Origin Declaration Section */}
+      <KnowledgeOriginSection
+        value={originForm}
+        onChange={setOriginForm}
+        fieldErrors={fieldErrors}
+        metadataAuthors={metadata.authors}
+        disabled={isSubmitting}
+        isIncluded={includeOrigin}
+        onIncludeChange={setIncludeOrigin}
+        allowOmitToggle
       />
 
       {/* Chunks Editor Section */}

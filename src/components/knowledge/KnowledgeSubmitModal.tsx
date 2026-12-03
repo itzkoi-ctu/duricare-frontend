@@ -4,6 +4,7 @@ import { t } from '../../i18n';
 import { useLanguage } from '../../i18n/useLanguage';
 import { submitRevision, parseGovernanceError } from '../../api/governance';
 import type { RevisionResponse } from '../../types/governance';
+import { validateOriginForSubmission } from '../../utils/originValidation';
 
 interface KnowledgeSubmitModalProps {
   revision: RevisionResponse;
@@ -66,12 +67,13 @@ export default function KnowledgeSubmitModal({
   // Preflight validation for submission
   const preflightIssues: string[] = [];
   const meta = revision.metadata;
+  const originValidation = validateOriginForSubmission(revision.origin);
 
   if (!meta.title?.trim()) {
     preflightIssues.push(t('Tiêu đề tài liệu nguồn là bắt buộc.'));
   }
-  if (!meta.authors?.trim() && !meta.publisher?.trim()) {
-    preflightIssues.push(t('Phải có ít nhất tác giả hoặc đơn vị xuất bản.'));
+  if (!originValidation.isValid && !meta.authors?.trim() && !meta.publisher?.trim()) {
+    preflightIssues.push(t('Phải có ít nhất tác giả hoặc đơn vị xuất bản (hoặc hoàn tất khai báo xuất xứ).'));
   }
   if (!meta.sourceUrl?.trim() && !meta.evidenceReference?.trim()) {
     preflightIssues.push(t('Phải có đường dẫn trực tuyến (URL) hoặc căn cứ lưu trữ/trích dẫn.'));
@@ -84,6 +86,10 @@ export default function KnowledgeSubmitModal({
   }
   if (meta.proposedTier !== 'UNKNOWN' && !meta.proposedTierRationale?.trim()) {
     preflightIssues.push(t('Phải nêu căn cứ đề xuất khi xếp tầng A–E.'));
+  }
+
+  for (const issue of originValidation.issues) {
+    preflightIssues.push(t(issue));
   }
 
   if (revision.chunks.length === 0) {
@@ -307,6 +313,15 @@ export default function KnowledgeSubmitModal({
                   <div className="text-xs">
                     <span className="font-semibold text-text">{t('Vị trí trích dẫn (Locator):')}</span>
                     <span className="text-gray" data-testid="preflight-locator-status"> {t('Đã điền thông tin vị trí trích dẫn cho tất cả đoạn trích ({0}/{1}).', [revision.chunks.length, revision.chunks.length])}</span>
+                  </div>
+                </div>
+                <div className="p-3 bg-surface dark:bg-bg rounded-lg border border-border flex items-start gap-3">
+                  <span aria-hidden="true" className="material-symbols-outlined text-emerald-600 text-lg mt-0.5 shrink-0">
+                    verified_user
+                  </span>
+                  <div className="text-xs">
+                    <span className="font-semibold text-text">{t('Xuất xứ & Quyền hiển thị tác giả:')}</span>
+                    <span className="text-gray" data-testid="preflight-origin-status"> {t('Đã khai báo lớp nguồn, bằng chứng và xác nhận trung thực hợp lệ.')}</span>
                   </div>
                 </div>
               </div>

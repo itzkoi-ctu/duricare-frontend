@@ -43,12 +43,15 @@ export function parseGovernanceError(err: unknown, fallbackMessage = 'Đã có l
     }
     let message = data?.message || fallbackMessage;
     if (status === 403) {
-      message = 'Bạn không có quyền thực hiện thao tác này.';
+      message = data?.message || 'Bạn không có quyền thực hiện thao tác này.';
     } else if (status === 404) {
       message = data?.message || 'Không tìm thấy hồ sơ nguồn tri thức, phiên bản hoặc nhiệm vụ thẩm định.';
     } else if (status === 409) {
       if (data?.code === 'stale_version') {
         message = 'Hồ sơ đã được cập nhật bởi một thao tác khác. Vui lòng tải lại trang để xem dữ liệu mới nhất.';
+      } else if (data?.code === 'origin_changed') {
+        message =
+          'Khai báo xuất xứ của hồ sơ vừa thay đổi trên máy chủ. Vui lòng tải lại để đối chiếu lại thông tin và mã hash xuất xứ trước khi phê duyệt.';
       } else if (data?.code === 'active_revision_exists') {
         message = 'Nguồn này đã có một phiên bản đang hoạt động (nháp, đã gửi hoặc đang thẩm định).';
       } else if (data?.code === 'active_assignment_exists') {

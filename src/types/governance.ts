@@ -68,15 +68,34 @@ export interface KnowledgeChunkResponse {
   measurementNotes: string | null;
 }
 
+export type OriginClass = 'EXPERT_AUTHORED' | 'EXTERNAL_REFERENCE' | 'UNDETERMINED';
+
+export type AuthorState = 'NAMED' | 'UNKNOWN' | 'WITHHELD';
+
+export type OriginReviewStatus = 'DRAFT' | 'REVIEWED' | 'LEGACY';
+
+export interface OriginDeclaration {
+  originClass: OriginClass;
+  authorState: AuthorState;
+  publicAuthorName: string | null;
+  declarationConfirmed: boolean;
+  displayAuthorized: boolean;
+  authorshipEvidence: string | null;
+  displayAuthorizationEvidence: string | null;
+  originalExpertUserId: number | null;
+}
+
 export interface CreateSourceRequest {
   metadata: KnowledgeMetadata;
   chunks: KnowledgeChunk[];
+  origin?: OriginDeclaration | null;
 }
 
 export interface SaveRevisionRequest {
   version: number;
   metadata: KnowledgeMetadata;
   chunks: KnowledgeChunk[];
+  origin?: OriginDeclaration | null;
 }
 
 export interface RevisionSummary {
@@ -169,6 +188,9 @@ export interface RevisionResponse {
   tierRationale: string | null;
   activeAssignment: AssignmentSummary | null;
   decision: DecisionDetail | null;
+  origin?: OriginDeclaration | null;
+  originHash?: string | null;
+  originReviewStatus?: OriginReviewStatus | null;
 }
 
 export interface AssignmentDetail {
@@ -228,6 +250,8 @@ export interface DecisionRequest {
   checkedFaithfulness: boolean;
   checkedApplicability: boolean;
   chunkComments: ChunkComment[];
+  checkedOrigin?: boolean | null;
+  originHash?: string | null;
 }
 
 export interface DecisionResponse {
