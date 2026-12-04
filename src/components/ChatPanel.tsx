@@ -4,14 +4,10 @@ import { useForm } from 'react-hook-form';
 import useAgentChat, { type AgentChatState } from '../hooks/useAgentChat';
 import type { ChatFormValues } from '../types/agent';
 import type { CitationGroup } from '../types/citation';
-import {
-  adaptWireCitationGroup,
-  isValidWireCitationGroup,
-  extractCitations,
-  stripCitationFooter,
-} from '../utils/citationParser';
+import { resolveMessageCitations } from '../utils/citationParser';
 import CitationChips from './chat/CitationChips';
 import CitationDetailModal from './chat/CitationDetailModal';
+import CitationVerificationDisclosure from './chat/CitationVerificationDisclosure';
 import MarkdownContent from './chat/MarkdownContent';
 import { isSystemRefusal, modelProviderLabel } from '../utils/agentAnswer';
 import { useLanguage } from '../i18n/useLanguage';
@@ -274,49 +270,18 @@ export function ChatPanelView({
           const isSystem = isSystemRefusal(message.modelUsed);
           const isInsufficientData = message.status === 'INSUFFICIENT_DATA';
 
-          // Extract citations or use structured citations envelope if provided
+          // Resolve display prose and structured citations safely
           let cleanContent = message.content;
           let citations: CitationGroup[] = [];
+          let supportLevel: string | undefined;
+          let hasStructuredEnvelope = false;
 
           if (!user && !message.isError && !isSystem) {
-            // Check if structured envelope is provided by backend
-            if (message.citations !== undefined && message.citations !== null) {
-              // F6: Strip any recognized technical citation footer (e.g. "Căn cứ đã xác minh:\n...")
-              // while deriving verified identities exclusively from structured evidence
-              cleanContent = stripCitationFooter(message.content);
-
-              const env = message.citations as any;
-              // F1: Validate supported envelope schemaVersion and complete groups before adapting:
-              // - Must be a non-null object and NOT an array
-              // - schemaVersion MUST be exact number 1 (rejects 999, absent, string "1", etc.)
-              // - status MUST be VERIFIED_CONTEXT or LEGACY_REFERENCE (rejects NONE, INVALID, etc.)
-              // - groups MUST be a non-empty array where EVERY group is a valid wire citation group
-              // Fail conservatively on malformed structured evidence (produces citations = [])
-              // Under NO circumstances do we fall through to extractCitations from prose when envelope exists!
-              if (
-                typeof env !== 'object' ||
-                Array.isArray(env) ||
-                typeof env.schemaVersion !== 'number' ||
-                env.schemaVersion !== 1 ||
-                (env.status !== 'VERIFIED_CONTEXT' && env.status !== 'LEGACY_REFERENCE') ||
-                !Array.isArray(env.groups) ||
-                env.groups.length === 0 ||
-                !env.groups.every(isValidWireCitationGroup)
-              ) {
-                citations = [];
-              } else {
-                // F2: Map wire groups through adaptWireCitationGroup to ensure citationId and unique id
-                const adapted = env.groups
-                  .map((g: any, idx: number) => adaptWireCitationGroup(g, idx))
-                  .filter((g: CitationGroup | null): g is CitationGroup => g !== null);
-                citations = adapted;
-              }
-            } else {
-              // Legacy plain-text mode without structured envelope
-              const parsed = extractCitations(message.content);
-              cleanContent = parsed.cleanContent;
-              citations = parsed.citations;
-            }
+            const resolved = resolveMessageCitations(message.content, message.citations);
+            cleanContent = resolved.displayContent;
+            citations = resolved.citations;
+            supportLevel = resolved.supportLevel;
+            hasStructuredEnvelope = resolved.hasStructuredEnvelope;
           }
 
           if (user) {
@@ -436,13 +401,16 @@ export function ChatPanelView({
                   <MarkdownContent content={message.isError ? t(message.content) : cleanContent} />
                 </div>
 
-                {/* Scientific Citations (Suppressed on System Refusal) */}
+                {/* Scientific Citations & Collapsible Verification Details (Suppressed on System Refusal) */}
                 {!isSystem && citations.length > 0 && (
-                  <CitationChips
-                    groups={citations}
-                    supportLevel={message.citations?.supportLevel}
-                    onSelectGroup={group => openCitations(message.id, group.citationId || group.id, citations)}
-                  />
+                  <>
+                    <CitationChips
+                      groups={citations}
+                      supportLevel={supportLevel}
+                      onSelectGroup={group => openCitations(message.id, group.citationId || group.id, citations)}
+                    />
+                    {hasStructuredEnvelope && <CitationVerificationDisclosure groups={citations} />}
+                  </>
                 )}
 
                 {/* Footer Metadata */}

@@ -2444,5 +2444,8 @@
   "Phiên đăng nhập hoặc phạm vi lưu đã đóng trong lúc xác thực. Nội dung đang giữ trong bộ nhớ phiên.": "Authentication session or storage scope closed during verification. Draft preserved in session memory.",
   "Phiên đăng nhập hoặc phạm vi lưu đã thay đổi ở tab khác. Đã giữ nguyên trạng thái đóng để bảo mật.": "Session or storage scope changed in another tab. Closed state preserved for security.",
   "Phiên đăng nhập hoặc phạm vi lưu đã thay đổi trong lúc khởi tạo bản nháp.": "Session or storage scope changed while initializing local draft.",
-  "Kho lưu trữ trình duyệt không khả dụng. Bạn có thể chọn chế độ chỉ lưu trong phiên.": "Browser storage is unavailable. You can continue using session-only memory mode."
+  "Kho lưu trữ trình duyệt không khả dụng. Bạn có thể chọn chế độ chỉ lưu trong phiên.": "Browser storage is unavailable. You can continue using session-only memory mode.",
+  "Thông tin kiểm chứng": "Verification details",
+  "Mã đoạn": "Chunk ID",
+  "URL nguồn": "Source URL"
 }
