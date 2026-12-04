@@ -13,6 +13,7 @@ import {
 import CitationChips from './chat/CitationChips';
 import CitationDetailModal from './chat/CitationDetailModal';
 import MarkdownContent from './chat/MarkdownContent';
+import ChatbotAvatar from './ChatbotAvatar';
 import { isSystemRefusal, modelProviderLabel } from '../utils/agentAnswer';
 import { useLanguage } from '../i18n/useLanguage';
 import { getLocale, t } from '../i18n';
@@ -140,11 +141,12 @@ export function ChatPanelView({
       {full && (
         <header
           data-testid="chat-header"
-          className="border-b border-[#e2e8f0] dark:border-border bg-white dark:bg-surface px-4 md:px-6 py-2.5 lg:py-0 lg:h-14 flex flex-col lg:flex-row lg:items-center justify-between gap-2 shrink-0"
+          className="border-b border-[#e2e8f0] dark:border-border bg-white dark:bg-surface px-3 sm:px-4 md:px-6 py-2.5 lg:py-0 lg:h-14 flex flex-col lg:flex-row lg:items-center justify-between gap-2 shrink-0"
         >
-          <div className="flex items-center justify-between w-full lg:w-auto min-w-0 gap-2">
-            <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-none">
-              <h1 className="font-semibold text-[#0f172a] dark:text-text text-base shrink-0 whitespace-nowrap">
+          <div className="flex items-center justify-between w-full lg:w-auto min-w-0 gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 lg:flex-none">
+              <ChatbotAvatar size="header" decorative />
+              <h1 className="font-semibold text-[#0f172a] dark:text-text text-sm sm:text-base shrink-0 whitespace-nowrap">
                 {t('Trợ lý AI')}
               </h1>
               <span
@@ -243,6 +245,7 @@ export function ChatPanelView({
         {!isHistoryLoading && !historyError && messages.length === 0 && (
           <div className={`${full ? 'flex min-h-full flex-col justify-center' : 'rounded-xl bg-bg p-4'} text-center space-y-4`}>
             <div>
+              <ChatbotAvatar size={full ? 'lg' : 'md'} className="mx-auto mb-2.5" />
               <p className="text-sm font-semibold text-text">{t('Bạn muốn biết gì về khu vườn?')}</p>
               <p className="mt-1 text-xs text-gray">
                 {t('Hỏi về độ ẩm đất, thời tiết hoặc các cảnh báo cần xử lý.')}
@@ -355,17 +358,15 @@ export function ChatPanelView({
               className="flex items-start gap-2.5 md:gap-3 max-w-[96%] md:max-w-2xl min-w-0"
             >
               {/* Bot Avatar */}
-              <div
-                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-xs font-bold shadow-sm mt-0.5 ${
-                  isSystem
-                    ? 'bg-amber-600 text-white'
-                    : 'bg-[#1f5ca9] text-white'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[18px]">
-                  {isSystem ? 'shield' : 'psychology'}
-                </span>
-              </div>
+              {isSystem ? (
+                <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-xs font-bold shadow-sm mt-0.5 bg-amber-600 text-white">
+                  <span aria-hidden="true" className="material-symbols-outlined text-[18px]">
+                    shield
+                  </span>
+                </div>
+              ) : (
+                <ChatbotAvatar size="sm" className="mt-0.5" />
+              )}
 
               {/* Bot Response Card */}
               <div

@@ -8,7 +8,7 @@ import { useOverviewContext } from '../../context/OverviewContext';
 import { useAuth } from '../../hooks/useAuth';
 import useLogout from '../../hooks/useLogout';
 import ShellNavigation from './ShellNavigation';
-import { BrandLogo, BrandMark } from '../BrandLogo';
+import BrandLogo from '../BrandLogo';
 
 export default function Shell() {
   useLanguage();
@@ -213,18 +213,18 @@ export default function Shell() {
                 onClick={toggleSidebar}
                 aria-label={t("Mở rộng thanh điều hướng")}
                 title={t("Mở rộng thanh điều hướng")}
-                className="flex items-center justify-center p-2 rounded-xl text-gray hover:text-text hover:bg-border/40 transition-colors group cursor-pointer"
+                className="flex items-center justify-center p-1.5 rounded-xl text-gray hover:text-text hover:bg-border/40 transition-colors group cursor-pointer"
               >
-                <BrandMark sizeClass="w-8 h-8" />
+                <BrandLogo variant="icon" />
                 <span className="material-symbols-outlined absolute -right-2 top-5 text-[15px] bg-surface border border-border rounded-full shadow-xs text-navy dark:text-blue">
                   chevron_right
                 </span>
               </button>
             </div>
           ) : (
-            <div className="flex items-center justify-between px-3.5 h-16 border-b border-border">
-              <div className="flex items-center gap-2 min-w-0">
-                <BrandLogo variant="full" size="md" />
+            <div className="flex items-center justify-between gap-2 px-3.5 h-16 border-b border-border">
+              <div className="flex items-center min-w-0">
+                <BrandLogo size="md" />
               </div>
               <button
                 type="button"
@@ -302,7 +302,7 @@ export default function Shell() {
       >
         <div className="min-w-0 flex-1 overflow-y-auto">
           <div className="flex items-center justify-between px-4 h-16 border-b border-border">
-            <BrandLogo variant="full" size="md" />
+            <BrandLogo size="md" />
             <button
               id="btnSidebarClose"
               ref={mobileCloseBtnRef}
@@ -347,8 +347,8 @@ export default function Shell() {
       </aside>
 
       {/* ─── Mobile Top Bar (<lg) ─── */}
-      <header className="lg:hidden fixed top-0 left-0 right-0 z-40 h-16 pt-[env(safe-area-inset-top)] bg-surface/95 backdrop-blur-md border-b border-border px-4 flex items-center justify-between">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="lg:hidden fixed top-0 left-0 right-0 z-40 h-16 pt-[env(safe-area-inset-top)] bg-surface/95 backdrop-blur-md border-b border-border px-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <button
             id="btnHamburger"
             type="button"
@@ -356,11 +356,11 @@ export default function Shell() {
             onMouseDown={(e) => e.preventDefault()}
             aria-label={t("Mở danh mục điều hướng")}
             aria-expanded={mobileDrawerOpen}
-            className="p-1.5 -ml-1 rounded-lg text-gray hover:text-text hover:bg-border/40 cursor-pointer"
+            className="p-1.5 -ml-1 rounded-lg text-gray hover:text-text hover:bg-border/40 cursor-pointer shrink-0"
           >
             <span className="material-symbols-outlined text-[24px]">menu</span>
           </button>
-          <BrandMark sizeClass="w-6 h-6" />
+          <BrandLogo size="sm" className="shrink-0" />
           {user.role === 'ADMIN' && farms && farms.length > 1 ? (
             <select
               aria-label={t("Chọn nông trại")}
@@ -369,7 +369,7 @@ export default function Shell() {
                 const val = e.target.value;
                 if (val) onSelectFarm(Number(val));
               }}
-              className="bg-transparent text-xs font-bold text-[#1F5CA9] dark:text-[#60A5FA] focus:outline-none cursor-pointer truncate max-w-[140px]"
+              className="bg-transparent text-xs font-bold text-[#1F5CA9] dark:text-[#60A5FA] focus:outline-none cursor-pointer truncate min-w-0 flex-1 max-w-[140px] sm:max-w-[180px]"
             >
               {farms.map((f) => (
                 <option key={f.id} value={f.id} className="bg-surface text-text">
@@ -378,14 +378,14 @@ export default function Shell() {
               ))}
             </select>
           ) : (
-            <span className="text-sm font-bold text-[#1F5CA9] dark:text-[#60A5FA] truncate">
+            <span className="text-xs sm:text-sm font-bold text-[#1F5CA9] dark:text-[#60A5FA] truncate min-w-0 flex-1 max-w-[140px] sm:max-w-[180px]">
               {farmName}
             </span>
           )}
         </div>
 
         {/* Right Actions: ThemeToggle + Bell */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <LanguageSelect />
           <ThemeToggle />
           <Link

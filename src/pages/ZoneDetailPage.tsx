@@ -22,6 +22,7 @@ import LoadingState from '../components/LoadingState';
 import ErrorState from '../components/ErrorState';
 import GrowthStageControl from '../components/GrowthStageControl';
 import SoilProfileCard from '../components/SoilProfileCard';
+import ChatbotAvatar from '../components/ChatbotAvatar';
 
 const PERIODS: { value: ReadingPeriod; label: string }[] = [
   { value: 'TODAY', label: 'Hôm nay' },
@@ -184,7 +185,7 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
                 to={`/agent?zoneCode=${encodeURIComponent(zone.code)}${farmId ? `&farmId=${encodeURIComponent(farmId)}` : ''}`}
                 className="w-full sm:w-auto h-[44px] px-4 rounded-lg bg-[#0072a8] hover:bg-[#005f8c] text-white text-[14px] font-medium flex items-center justify-center gap-2 shadow-xs transition-colors"
               >
-                <span aria-hidden="true" className="material-symbols-outlined text-[20px]">smart_toy</span>
+                <ChatbotAvatar size="xs" decorative />
                 <span>{t('Hỏi trợ lý về khu vực này')}</span>
               </Link>
             </div>
