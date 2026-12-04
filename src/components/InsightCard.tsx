@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import type { LatestInsight } from '../types/overview';
 import { formatTimeHHmm } from '../utils/metricLabels';
+import ChatbotAvatar from './ChatbotAvatar';
 
 interface InsightCardProps {
   insight?: LatestInsight | null;
@@ -71,11 +72,7 @@ export default function InsightCard({ insight }: InsightCardProps) {
       {/* Header: Title & Subtitle */}
       <div className="flex items-center justify-between pb-2.5 border-b border-border/70">
         <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded bg-[#1F5CA9]/10 text-[#1F5CA9] dark:bg-[#60A5FA]/15 dark:text-[#60A5FA] flex items-center justify-center shrink-0">
-            <span aria-hidden="true" className="material-symbols-outlined text-base">
-              psychology
-            </span>
-          </div>
+          <ChatbotAvatar size="sm" decorative />
           <h2 className="text-base font-semibold text-text">{t('Trợ lý AI')}</h2>
         </div>
         <span className="text-[11px] text-gray">{t('Gợi ý xem xét')}</span>

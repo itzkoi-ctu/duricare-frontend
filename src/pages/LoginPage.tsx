@@ -1,6 +1,7 @@
 import { useLanguage } from '../i18n/useLanguage';
 import { t } from '../i18n';
 import { Link } from 'react-router-dom';
+import BrandLogo from '../components/BrandLogo';
 import ThemeToggle from '../components/layout/ThemeToggle';
 import LanguageSelect from '../components/layout/LanguageSelect';
 import useLoginForm from '../hooks/useLoginForm';
@@ -13,8 +14,12 @@ export default function LoginPage() {
   return (
     <div className="min-h-dvh bg-bg text-text">
       <header className="flex items-center justify-between max-w-7xl mx-auto px-5 md:px-8 pt-[max(1.25rem,env(safe-area-inset-top))]">
-        <Link to="/" className="inline-flex items-center gap-2.5 font-bold text-xl text-navy" aria-label={t("DuriCare — Trang chủ")}>
-          <span className="material-symbols-outlined text-[28px]" aria-hidden="true">potted_plant</span>DuriCare
+        <Link
+          to="/"
+          className="inline-flex items-center rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-navy"
+          aria-label={t("DuriCare — Trang chủ")}
+        >
+          <BrandLogo size="lg" />
         </Link>
         <div className="flex items-center gap-2"><LanguageSelect /><ThemeToggle /></div>
       </header>
