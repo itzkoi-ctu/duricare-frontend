@@ -1,7 +1,7 @@
 import { useLanguage } from '../i18n/useLanguage';
 import { t } from '../i18n';
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import useAlerts from '../hooks/useAlerts';
 import { useOverviewContext } from '../context/OverviewContext';
 import AlertCard from '../components/AlertCard';
@@ -93,21 +93,32 @@ export default function AlertsPage() {
                 {alerts.length} {t('chưa xử lý')}
               </span>
             </div>
-            <button
-              type="button"
-              aria-label={t('Làm mới')}
-              onClick={() => { void refresh(); }}
-              disabled={refreshing}
-              className="w-10 h-10 sm:w-auto sm:px-3.5 sm:h-10 rounded-lg border border-border bg-surface hover:bg-bg text-text text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-colors shadow-2xs disabled:opacity-50 cursor-pointer shrink-0"
-            >
-              <span
-                className={`material-symbols-outlined text-[18px] ${refreshing ? 'animate-spin' : ''}`}
-                aria-hidden="true"
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                to="/settings/notifications"
+                className="min-h-[44px] px-3 sm:px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-text text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-colors shadow-2xs whitespace-nowrap"
               >
-                refresh
-              </span>
-              <span className="hidden sm:inline">{refreshing ? t('Đang cập nhật…') : t('Làm mới')}</span>
-            </button>
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">
+                  notifications
+                </span>
+                <span>{t('Cài đặt nhận thông báo')}</span>
+              </Link>
+              <button
+                type="button"
+                aria-label={t('Làm mới')}
+                onClick={() => { void refresh(); }}
+                disabled={refreshing}
+                className="w-11 h-11 sm:w-auto sm:px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-text text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-colors shadow-2xs disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                <span
+                  className={`material-symbols-outlined text-[18px] ${refreshing ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                >
+                  refresh
+                </span>
+                <span className="hidden sm:inline">{refreshing ? t('Đang cập nhật…') : t('Làm mới')}</span>
+              </button>
+            </div>
           </div>
           <p className="text-xs sm:text-sm text-gray mt-1">
             {t('Theo dõi và xử lý cảnh báo tại các khu vực.')}

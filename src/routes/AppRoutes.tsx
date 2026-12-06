@@ -14,6 +14,7 @@ import { ToastProvider } from '../context/ToastContext';
 const DashboardPage = lazy(() => import('../pages/DashboardPage'));
 const ZoneDetailPage = lazy(() => import('../pages/ZoneDetailPage'));
 const AlertsPage = lazy(() => import('../pages/AlertsPage'));
+const NotificationSettingsPage = lazy(() => import('../pages/NotificationSettingsPage'));
 const AgentPage = lazy(() => import('../pages/AgentPage'));
 const NotFoundPage = lazy(() => import('../pages/NotFoundPage'));
 const LoginPage = lazy(() => import('../pages/LoginPage'));
@@ -104,6 +105,7 @@ export default function AppRoutes() {
               <Route path="/" element={<DashboardPage />} />
               <Route path="/zones/:zoneCode" element={<ZoneDetailPage />} />
               <Route path="/alerts" element={<AlertsPage />} />
+              <Route path="/settings/notifications" element={<NotificationSettingsPage />} />
               <Route path="/agent" element={<AgentPage />} />
               <Route path="/settings/zones" element={<ZoneManagementPage />} />
               <Route path="/farms/:farmId/layout" element={<ZoneManagementPage />} />

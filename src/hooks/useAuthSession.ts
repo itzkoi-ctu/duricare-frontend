@@ -6,6 +6,7 @@ import type { AuthContextValue, LoginResponse } from '../types/auth';
 import { bindAuthSession } from '../api/authSessionBridge';
 import { clearAllZoneSourceStorageForActor } from '../utils/zoneSourceOperationStorage';
 import { clearImportAiStorageForActor } from '../utils/importAiCas';
+import { clearNotificationIntentStorageForActor } from '../utils/notificationValidation';
 
 export default function useAuthSession(): AuthContextValue {
   const [session, setSession] = useState<LoginResponse | null>(null);
@@ -34,6 +35,7 @@ export default function useAuthSession(): AuthContextValue {
       if (sessionRef.current?.accessToken !== expectedToken) return;
       clearAllZoneSourceStorageForActor(sessionRef.current?.user?.id);
       void clearImportAiStorageForActor(sessionRef.current?.user?.id);
+      clearNotificationIntentStorageForActor(sessionRef.current?.user?.id);
       updateSession(null);
       navigate('/login', { replace: true, state: {
         from: location.pathname + location.search + location.hash,
@@ -72,6 +74,7 @@ export default function useAuthSession(): AuthContextValue {
     if (prevId && prevId !== result.user.id) {
       clearAllZoneSourceStorageForActor(prevId);
       void clearImportAiStorageForActor(prevId);
+      clearNotificationIntentStorageForActor(prevId);
     }
     updateSession(result);
     return result.user;
@@ -83,6 +86,7 @@ export default function useAuthSession(): AuthContextValue {
     if (current) await auth.logout(current.accessToken);
     clearAllZoneSourceStorageForActor(current?.user?.id);
     void clearImportAiStorageForActor(current?.user?.id);
+    clearNotificationIntentStorageForActor(current?.user?.id);
     updateSession(null);
     navigate('/login', { replace: true, state: null });
   }, [navigate, updateSession]);

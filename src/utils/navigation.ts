@@ -14,6 +14,7 @@ export const NAVIGATION: readonly NavigationItem[] = [
   { path: '/settings/experts', label: 'Chuyên gia', mobileLabel: 'Chuyên gia', icon: 'badge', tone: 'navy', roles: ['ADMIN'], group: 'QUAN_TRI' },
   { path: '/settings/owners', label: 'Chủ vườn', mobileLabel: 'Chủ vườn', icon: 'person', tone: 'navy', roles: ['ADMIN'], group: 'QUAN_TRI' },
   { path: '/settings/farm', label: 'Cài đặt vườn', icon: 'settings', tone: 'navy', roles: ['ADMIN'], group: 'QUAN_TRI' },
+  { path: '/settings/notifications', label: 'Nhận thông báo', mobileLabel: 'Thông báo', icon: 'notifications', tone: 'navy', roles: ['ADMIN', 'OWNER'], group: 'CA_NHAN' },
 ];
 
 export function navigationForRole(role: User['role']): readonly NavigationItem[] {
