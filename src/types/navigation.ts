@@ -1,6 +1,6 @@
 import type { User } from './auth';
 
-export type NavigationGroup = 'THEO_DOI' | 'QUAN_TRI';
+export type NavigationGroup = 'THEO_DOI' | 'QUAN_TRI' | 'CA_NHAN';
 
 export interface NavigationItem {
   path: string;

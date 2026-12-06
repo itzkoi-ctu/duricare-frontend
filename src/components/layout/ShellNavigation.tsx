@@ -72,7 +72,9 @@ export default function ShellNavigation({
   // Group items for desktop
   const theoDoiItems = items.filter(item => item.group === 'THEO_DOI' || !item.group);
   const quanTriItems = items.filter(item => item.group === 'QUAN_TRI');
-  const hasMultipleGroups = theoDoiItems.length > 0 && quanTriItems.length > 0;
+  const caNhanItems = items.filter(item => item.group === 'CA_NHAN');
+  const hasMultipleGroups =
+    [theoDoiItems, quanTriItems, caNhanItems].filter(group => group.length > 0).length > 1;
 
   const renderDesktopItem = (item: NavigationItem) => {
     const active = isItemActive(item.path);
@@ -205,19 +207,37 @@ export default function ShellNavigation({
                 {theoDoiItems.map(renderDesktopItem)}
               </div>
 
-              {/* Divider when collapsed or labeled header when expanded */}
-              {collapsed ? (
-                <hr className="my-2 border-border/70 mx-1.5" />
-              ) : (
-                <p className="px-3.5 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider text-gray/80 select-none">
-                  {t("Quản trị")}
-                </p>
+              {/* QUẢN TRỊ Group */}
+              {quanTriItems.length > 0 && (
+                <>
+                  {collapsed ? (
+                    <hr className="my-2 border-border/70 mx-1.5" />
+                  ) : (
+                    <p className="px-3.5 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider text-gray/80 select-none">
+                      {t("Quản trị")}
+                    </p>
+                  )}
+                  <div className="space-y-1">
+                    {quanTriItems.map(renderDesktopItem)}
+                  </div>
+                </>
               )}
 
-              {/* QUẢN TRỊ Group */}
-              <div className="space-y-1">
-                {quanTriItems.map(renderDesktopItem)}
-              </div>
+              {/* CÁ NHÂN Group */}
+              {caNhanItems.length > 0 && (
+                <>
+                  {collapsed ? (
+                    <hr className="my-2 border-border/70 mx-1.5" />
+                  ) : (
+                    <p className="px-3.5 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider text-gray/80 select-none">
+                      {t("Cá nhân")}
+                    </p>
+                  )}
+                  <div className="space-y-1">
+                    {caNhanItems.map(renderDesktopItem)}
+                  </div>
+                </>
+              )}
             </>
           ) : (
             <div className="space-y-1">
