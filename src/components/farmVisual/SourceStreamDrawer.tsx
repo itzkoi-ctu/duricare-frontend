@@ -20,6 +20,12 @@ import {
   ZoneSourceReceiptResultView,
   ZoneSourceUnknownView,
 } from '../zoneSource/ZoneSourceRecoveryView';
+import {
+  ZoneSourceAddSensorForm,
+  ZoneSourceAddSensorMismatchView,
+  ZoneSourceAddSensorResultView,
+  ZoneSourceAddSensorUnknownView,
+} from '../zoneSource/ZoneSourceAddSensorView';
 
 export interface SourceStreamDrawerProps {
   isOpen: boolean;
@@ -218,6 +224,39 @@ export default function SourceStreamDrawer({
           canGoBack: false,
           showRefresh: false,
         };
+      case 'ADD_SENSOR':
+        return {
+          title: t('Thêm cảm biến hóa tính đất'),
+          subtitle: t('Tạo cảm biến logic cho khu vực hiện tại trước khi gán luồng MQTT.'),
+          canGoBack: true,
+          onBack: panel.navigateBackToMain,
+          showRefresh: false,
+        };
+      case 'ADD_SENSOR_RESULT':
+        return {
+          title: t('Kết quả thêm cảm biến'),
+          subtitle: t('Đã nhận xác nhận từ máy chủ cho cảm biến logic.'),
+          canGoBack: false,
+          showRefresh: false,
+        };
+      case 'ADD_SENSOR_UNKNOWN':
+        return {
+          title: t('Chưa xác nhận kết quả thêm cảm biến'),
+          subtitle: t('Kiểm tra danh sách cảm biến trước khi thử lại.'),
+          canGoBack: false,
+          showRefresh: false,
+        };
+      case 'ADD_SENSOR_MISMATCH':
+        return {
+          title: t('Đơn vị cảm biến không khớp (409)'),
+          subtitle: t('Cảm biến trên máy chủ đang dùng đơn vị chuẩn khác.'),
+          canGoBack: true,
+          onBack: () => {
+            panel.setAddSensorError(null);
+            panel.setSubflow({ view: 'MAIN' });
+          },
+          showRefresh: false,
+        };
       case 'MAIN':
       default:
         return {
@@ -405,6 +444,10 @@ export default function SourceStreamDrawer({
                 panel.setInlineSubmitError(null);
                 panel.setSubflow({ view: 'STOP', targetSensor: sensor, assignment });
               }}
+              routingContract={panel.routingContract}
+              routingContractError={panel.routingContractError}
+              onRetryContract={() => void panel.loadRoutingContract()}
+              onOpenAddSensor={sensorType => panel.openAddSensor(sensorType)}
             />
           )}
 
@@ -601,6 +644,8 @@ export default function SourceStreamDrawer({
               nodesLoading={panel.nodesLoading}
               nodesError={panel.nodesError}
               prefillNode={panel.subflow.prefillNode}
+              routingContract={panel.routingContract}
+              routingContractError={panel.routingContractError}
               submitting={panel.submitting}
               storageUnavailable={panel.storageUnavailable}
               serverError={panel.inlineSubmitError}
@@ -721,6 +766,84 @@ export default function SourceStreamDrawer({
               }}
             />
           )}
+
+          {panel.subflow.view === 'ADD_SENSOR' && (
+            <ZoneSourceAddSensorForm
+              zoneCode={zone.code}
+              farmName={farmName ?? null}
+              initialSensorType={panel.subflow.initialSensorType}
+              submitting={panel.addSensorSubmitting}
+              serverError={panel.addSensorError}
+              onDirtyChange={panel.setFormDirty}
+              onSubmit={(sensorType, body) =>
+                void panel.submitAddSensor(sensorType, body.unit, body.reason)
+              }
+              onCancel={panel.navigateBackToMain}
+            />
+          )}
+
+          {panel.subflow.view === 'ADD_SENSOR_RESULT' && (
+            <ZoneSourceAddSensorResultView
+              sensor={panel.subflow.sensor}
+              onDefer={() => panel.setSubflow({ view: 'MAIN' })}
+              onAssignSource={() => {
+                if (panel.subflow.view !== 'ADD_SENSOR_RESULT') return;
+                panel.openAssignForProvisionedSensor(panel.subflow.sensor);
+              }}
+            />
+          )}
+
+          {panel.subflow.view === 'ADD_SENSOR_UNKNOWN' && (
+            <ZoneSourceAddSensorUnknownView
+              zoneCode={zone.code}
+              farmName={farmName ?? null}
+              sensorType={panel.subflow.sensorType}
+              unit={panel.subflow.unit}
+              reason={panel.subflow.reason}
+              checkedAbsent={panel.subflow.checkedAbsent}
+              checking={panel.addSensorChecking}
+              retrying={panel.addSensorSubmitting}
+              error={panel.subflow.error}
+              onCheckOutcome={() => {
+                if (panel.subflow.view !== 'ADD_SENSOR_UNKNOWN') return;
+                void panel.checkAddSensorOutcome(
+                  panel.subflow.sensorType,
+                  panel.subflow.unit,
+                  panel.subflow.reason
+                );
+              }}
+              onRetrySamePut={() => {
+                if (panel.subflow.view !== 'ADD_SENSOR_UNKNOWN') return;
+                void panel.submitAddSensor(
+                  panel.subflow.sensorType,
+                  panel.subflow.unit,
+                  panel.subflow.reason
+                );
+              }}
+              onBack={() => {
+                panel.setAddSensorError(null);
+                panel.setSubflow({ view: 'MAIN' });
+              }}
+            />
+          )}
+
+          {panel.subflow.view === 'ADD_SENSOR_MISMATCH' && (
+            <ZoneSourceAddSensorMismatchView
+              sensorType={panel.subflow.sensorType}
+              requestedUnit={panel.subflow.requestedUnit}
+              existingSensor={panel.subflow.existingSensor}
+              onViewExisting={() => {
+                panel.setAddSensorError(null);
+                panel.setSubflow({ view: 'MAIN' });
+                void panel.loadSourceStatus();
+              }}
+              onReload={() => {
+                panel.setAddSensorError(null);
+                panel.setSubflow({ view: 'MAIN' });
+                void panel.loadSourceStatus();
+              }}
+            />
+          )}
         </div>
 
         {/* Anchored Drawer Footer (visible on MAIN view) */}
@@ -778,7 +901,12 @@ export default function SourceStreamDrawer({
                     {t('Xác nhận rời khỏi màn hình?')}
                   </h4>
                   <p className="text-xs sm:text-sm text-[#475569] dark:text-[#CBD5E1] leading-relaxed">
-                    {panel.subflow.view === 'UNKNOWN' || panel.submitting || panel.checkingReceipt
+                    {panel.subflow.view === 'UNKNOWN' ||
+                    panel.subflow.view === 'ADD_SENSOR_UNKNOWN' ||
+                    panel.submitting ||
+                    panel.checkingReceipt ||
+                    panel.addSensorSubmitting ||
+                    panel.addSensorChecking
                       ? t(
                           'Yêu cầu thao tác nguồn có thể vẫn đang được xử lý trên máy chủ. Việc rời khỏi màn hình sẽ KHÔNG hủy tác vụ đang chạy và biên nhận vẫn được lưu để kiểm tra lại.'
                         )

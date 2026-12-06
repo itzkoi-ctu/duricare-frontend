@@ -453,6 +453,14 @@ export function ChatPanelView({
                       })}
                     </div>
                   )}
+                  {message.toolsUsed?.some(tool => tool.name === 'getSoilProfile') && (
+                    <div
+                      data-testid="chat-soil-snapshot-notice"
+                      className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 border border-[#e2e8f0] dark:border-border rounded-lg px-2.5 py-1.5"
+                    >
+                      {t('Dữ liệu hóa tính đất từ ảnh chụp tại thời điểm trả lời; không tự làm mới luồng.')}
+                    </div>
+                  )}
                 </div>
 
                 {/* Error Retry: Retrying preserves input in composer */}

@@ -285,7 +285,8 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
         observedCadenceSeconds={overviewZone?.observedCadenceSeconds}
         zoneCode={zone.code}
         loading={overview.loading && !overview.data}
-        error={overview.error && !overview.data ? overview.error : null}
+        error={overview.error}
+        lastUpdatedAt={overview.data?.generatedAt ?? null}
         onRetry={() => void overview.refresh()}
       />
 

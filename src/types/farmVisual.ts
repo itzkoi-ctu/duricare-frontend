@@ -148,6 +148,7 @@ export interface StreamDiscovery {
   latestAssignmentVersion: number;
   currentAssignment: AssignmentResponse | null;
   acquisitionSupport: AcquisitionSupport;
+  dataBasis?: string | null;
 }
 
 export interface StreamPage {
@@ -171,6 +172,10 @@ export interface RoutingContract {
   topicPattern?: string;
   requiresMqttTopic?: boolean;
   defaultTopic?: string;
+  mqttSoilEnabled?: boolean;
+  mqttSoilReady?: boolean;
+  mqttSoilSupportedTypes?: string[];
+  mqttSoilCanonicalUnits?: Record<string, string>;
 }
 
 export interface AssignmentRequest {

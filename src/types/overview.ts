@@ -1,4 +1,5 @@
 import type { GrowthStage } from './zone';
+import type { DataBasis } from './sensor';
 
 export type MetricStatus = 'NORMAL' | 'LOW' | 'HIGH' | 'SENSOR_ERROR' | 'NO_SIGNAL' | 'NO_TARGET';
 
@@ -29,16 +30,28 @@ export interface TrendPoint {
   v: number | null;
 }
 
-/** Matches backend DTO: ctu.project.DuriCare.device.dto.SoilMetricResponse */
+/** Matches backend DTO: ctu.project.duricare.telemetry.dto.SoilMetricResponse */
 export interface SoilMetricData {
   value: number | null;
   unit: string | null;
   recordedAt: string | null;
   status: MetricStatus;
   source?: string | null;
+  dataBasis?: DataBasis | null;
 }
 
-/** Matches backend DTO: ctu.project.DuriCare.device.dto.SoilProfileResponse */
+/** Matches backend DTO: ctu.project.duricare.telemetry.service.SoilProfileService.Statistics */
+export interface SoilMetricStatistics {
+  points: number;
+  min: number | null;
+  max: number | null;
+  mean: number | null;
+  dataBases?: string[];
+  containsSynthetic?: boolean;
+  unitAssurance?: 'VERIFIED_UNIFORM' | 'UNVERIFIED' | string;
+}
+
+/** Matches backend DTO: ctu.project.duricare.telemetry.dto.SoilProfileResponse */
 export interface SoilProfile {
   ph?: SoilMetricData | null;
   ec?: SoilMetricData | null;

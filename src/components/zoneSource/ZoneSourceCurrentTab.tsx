@@ -1,7 +1,13 @@
 import { t } from '../../i18n';
 import { getLanguage } from '../../i18n';
 import { getZoneSourceErrorMessage } from '../../api/zoneSource';
-import type { SensorMetadata } from '../../types/sensor';
+import type { RoutingContract } from '../../types/farmVisual';
+import {
+  SOIL_CHEMISTRY_CANONICAL_UNITS,
+  SOIL_CHEMISTRY_TYPES,
+  type SensorMetadata,
+  type SoilChemistryType,
+} from '../../types/sensor';
 import type {
   DecimalId,
   ParsedZoneSourceError,
@@ -10,6 +16,7 @@ import type {
   ZoneSourceStatusResponse,
   ZoneSourceStatusSensorItem,
 } from '../../types/zoneSource';
+import { getDataBasisMeta } from '../../utils/dataBasisLabels';
 import { formatGmt7DateTime, formatRelativeAge } from '../../utils/zoneSourceValidation';
 import {
   formatSensorUnit,
@@ -47,7 +54,13 @@ interface ZoneSourceCurrentTabProps {
     sensor: ZoneSourceStatusSensorItem,
     assignment: ZoneSourceAssignmentItem
   ) => void;
+  routingContract?: RoutingContract | null;
+  routingContractError?: ParsedZoneSourceError | null;
+  onRetryContract?: () => void;
+  onOpenAddSensor?: (sensorType?: SoilChemistryType) => void;
 }
+
+const SOIL_CHEMISTRY_SET = new Set<string>(SOIL_CHEMISTRY_TYPES);
 
 function getSensorIcon(sensorType: string): string {
   switch (sensorType) {
@@ -59,6 +72,14 @@ function getSensorIcon(sensorType: string): string {
       return 'humidity_percentage';
     case 'BATTERY_VOLTAGE':
       return 'battery_charging_full';
+    case 'SOIL_PH':
+      return 'science';
+    case 'SOIL_EC':
+      return 'bolt';
+    case 'SOIL_N':
+    case 'SOIL_P':
+    case 'SOIL_K':
+      return 'compost';
     default:
       return 'sensors';
   }
@@ -80,6 +101,10 @@ export default function ZoneSourceCurrentTab({
   onConfigureAssignment,
   onReplaceAssignment,
   onStopAssignment,
+  routingContract,
+  routingContractError,
+  onRetryContract,
+  onOpenAddSensor,
 }: ZoneSourceCurrentTabProps) {
   const lang = getLanguage();
 
@@ -199,8 +224,12 @@ export default function ZoneSourceCurrentTab({
   }
 
   const sensors = statusData?.items ?? [];
+  const legacySensors = sensors.filter(s => !SOIL_CHEMISTRY_SET.has(s.sensorType));
+  const soilChemistrySensors = sensors.filter(s => SOIL_CHEMISTRY_SET.has(s.sensorType));
+  const presentSoilTypes = new Set(soilChemistrySensors.map(s => s.sensorType));
+  const missingSoilTypes = SOIL_CHEMISTRY_TYPES.filter(tp => !presentSoilTypes.has(tp));
 
-  if (sensors.length === 0) {
+  if (sensors.length === 0 && isOwner) {
     return (
       <div
         data-testid="zone-source-no-sensors"
@@ -219,47 +248,7 @@ export default function ZoneSourceCurrentTab({
     );
   }
 
-  return (
-    <div className="space-y-4">
-      {/* Inline non-blocking error banner when refresh failed over existing data */}
-      {statusError && (
-        <div
-          data-testid="zone-source-refresh-warning"
-          className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 flex items-center justify-between gap-3 text-xs text-red-800 dark:text-red-200"
-        >
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-[18px]">cloud_off</span>
-            <span>{getZoneSourceErrorMessage(statusError, t)}</span>
-          </div>
-          <button
-            type="button"
-            data-testid="btn-retry-source-refresh"
-            onClick={onRetryStatus}
-            className="h-9 px-3 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/60 text-red-900 dark:text-red-100 font-semibold whitespace-nowrap transition-colors"
-          >
-            {t('Thử lại nguồn')}
-          </button>
-        </div>
-      )}
-
-      {/* Informational Top Banner */}
-      <div className="p-3.5 bg-[#F8FAFC] dark:bg-[#162032] border border-[#E2E8F0] dark:border-[#334155] rounded-xl text-xs text-[#475569] dark:text-[#CBD5E1] flex items-start gap-2.5">
-        <span className="material-symbols-outlined text-[18px] text-[#1F5CA9] dark:text-[#60A5FA] shrink-0 mt-0.5">
-          info
-        </span>
-        <p className="leading-relaxed">
-          {isOwner
-            ? t(
-                'Thông tin nguồn dữ liệu hiển thị ở chế độ chỉ xem trong phạm vi nông trại của bạn. Trạng thái ghi nhận phản ánh các bản ghi đã nạp.'
-              )
-            : t(
-                'Các cảm biến đại diện cho chỉ số quan trắc của khu vực. Một cảm biến có thể nhận dữ liệu đồng thời từ nhiều nguồn đã đăng ký.'
-              )}
-        </p>
-      </div>
-
-      {/* Sensor Accordions */}
-      {sensors.map(sensor => {
+  const renderSensorAccordion = (sensor: ZoneSourceStatusSensorItem) => {
         const isExpanded = Boolean(expandedSensorIds[sensor.sensorId]);
         const activeCount = sensor.currentAssignments.length;
         const firstTopic = sensor.currentAssignments.find(a => a.mqttTopic)?.mqttTopic;
@@ -408,6 +397,17 @@ export default function ZoneSourceCurrentTab({
                               <span className="h-[26px] px-2.5 rounded-[6px] bg-slate-100 dark:bg-slate-800 border border-[#E2E8F0] dark:border-[#334155] text-xs font-medium text-[#475569] dark:text-[#CBD5E1] inline-flex items-center">
                                 {t('Đang gán')}
                               </span>
+                              {assignment.streamDataBasis && (() => {
+                                const streamBasis = getDataBasisMeta(assignment.streamDataBasis, t);
+                                return (
+                                  <span
+                                    data-testid={`assignment-stream-basis-${assignment.assignmentId}`}
+                                    className={`h-[26px] px-2.5 rounded-[6px] text-xs font-semibold inline-flex items-center ${streamBasis.badgeClass}`}
+                                  >
+                                    {t('Cơ sở luồng')}: {streamBasis.label}
+                                  </span>
+                                );
+                              })()}
                               {assignment.registryState === 'RETIRED' && (
                                 <span className="h-[26px] px-2.5 rounded-[6px] bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300 inline-flex items-center">
                                   {t('Đã ngừng sử dụng (RETIRED)')}
@@ -452,6 +452,23 @@ export default function ZoneSourceCurrentTab({
                                   : ''}
                               </span>
                             </div>
+                            {matchedEvidence.state !== 'NEVER_RECORDED' &&
+                              matchedEvidence.dataBasis && (() => {
+                                const evBasis = getDataBasisMeta(matchedEvidence.dataBasis, t);
+                                return (
+                                  <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-[11px] text-[#475569] dark:text-[#94A3B8]">
+                                      {t('Cơ sở bản ghi')}:
+                                    </span>
+                                    <span
+                                      data-testid={`assignment-evidence-basis-${assignment.assignmentId}`}
+                                      className={`h-[26px] px-2 rounded-[6px] text-xs font-semibold inline-flex items-center ${evBasis.badgeClass}`}
+                                    >
+                                      {evBasis.label}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
                           </div>
 
                           <div>
@@ -553,7 +570,183 @@ export default function ZoneSourceCurrentTab({
             )}
           </section>
         );
-      })}
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Inline non-blocking error banner when refresh failed over existing data */}
+      {statusError && (
+        <div
+          data-testid="zone-source-refresh-warning"
+          className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 flex items-center justify-between gap-3 text-xs text-red-800 dark:text-red-200"
+        >
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-[18px]">cloud_off</span>
+            <span>{getZoneSourceErrorMessage(statusError, t)}</span>
+          </div>
+          <button
+            type="button"
+            data-testid="btn-retry-source-refresh"
+            onClick={onRetryStatus}
+            className="h-9 px-3 rounded-lg bg-red-100 hover:bg-red-200 dark:bg-red-900/60 text-red-900 dark:text-red-100 font-semibold whitespace-nowrap transition-colors"
+          >
+            {t('Thử lại nguồn')}
+          </button>
+        </div>
+      )}
+
+      {/* Informational Top Banner */}
+      <div className="p-3.5 bg-[#F8FAFC] dark:bg-[#162032] border border-[#E2E8F0] dark:border-[#334155] rounded-xl text-xs text-[#475569] dark:text-[#CBD5E1] flex items-start gap-2.5">
+        <span className="material-symbols-outlined text-[18px] text-[#1F5CA9] dark:text-[#60A5FA] shrink-0 mt-0.5">
+          info
+        </span>
+        <p className="leading-relaxed">
+          {isOwner
+            ? t(
+                'Thông tin nguồn dữ liệu hiển thị ở chế độ chỉ xem trong phạm vi nông trại của bạn. Trạng thái ghi nhận phản ánh các bản ghi đã nạp.'
+              )
+            : t(
+                'Các cảm biến đại diện cho chỉ số quan trắc của khu vực. Một cảm biến có thể nhận dữ liệu đồng thời từ nhiều nguồn đã đăng ký.'
+              )}
+        </p>
+      </div>
+
+      {/* Legacy 3-Metric / Environment Sensors */}
+      {legacySensors.length > 0 && (
+        <div data-testid="zone-source-legacy-section" className="space-y-3">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+            {t('Cảm biến môi trường cơ bản')}
+          </h3>
+          <div className="space-y-3">{legacySensors.map(renderSensorAccordion)}</div>
+        </div>
+      )}
+
+      {/* Soil Chemistry 5-Slot Section (MSFE01 / MSFE09 / MSFE15) */}
+      <div data-testid="zone-source-soil-chemistry-section" className="space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+              {t('Hóa tính đất (pH, EC, N, P, K)')}
+            </h3>
+            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5">
+              {t('Các chỉ số hóa tính đất qua MQTT và đơn vị chuẩn máy chủ.')}
+            </p>
+          </div>
+          {!isOwner && onOpenAddSensor && missingSoilTypes.length > 0 && (
+            <button
+              type="button"
+              data-testid="btn-add-soil-sensor-header"
+              onClick={() => onOpenAddSensor(missingSoilTypes[0])}
+              className="h-11 min-h-[44px] px-3.5 rounded-lg bg-[#1F5CA9] hover:bg-[#184A88] dark:bg-[#60A5FA] dark:text-[#0F172A] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition-colors"
+            >
+              <span className="material-symbols-outlined text-[18px]">add</span>
+              <span>{t('Thêm cảm biến')}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Capability notices for ADMIN */}
+        {!isOwner && routingContractError && (
+          <div
+            data-testid="soil-capability-error-banner"
+            className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200"
+          >
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-[18px]">warning</span>
+              <span>
+                {t('Không thể kiểm tra trạng thái cấu hình hóa tính đất từ máy chủ.')}
+              </span>
+            </div>
+            {onRetryContract && (
+              <button
+                type="button"
+                data-testid="btn-retry-routing-contract"
+                onClick={onRetryContract}
+                className="h-11 min-h-[44px] px-3.5 rounded-lg bg-amber-200/80 dark:bg-amber-900/60 font-semibold whitespace-nowrap"
+              >
+                {t('Thử lại')}
+              </button>
+            )}
+          </div>
+        )}
+
+        {!isOwner && !routingContractError && routingContract && routingContract.mqttSoilEnabled === false && (
+          <div
+            data-testid="soil-capability-disabled-banner"
+            className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-[#CBD5E1] dark:border-[#334155] text-xs text-[#334155] dark:text-[#CBD5E1] flex items-start gap-2"
+          >
+            <span className="material-symbols-outlined text-[18px] text-[#64748B] shrink-0">
+              toggle_off
+            </span>
+            <span>
+              {t('Tính năng hóa tính đất MQTT đang TẮT trên máy chủ. Ba chỉ số cơ bản vẫn hoạt động bình thường.')}
+            </span>
+          </div>
+        )}
+
+        {!isOwner &&
+          !routingContractError &&
+          routingContract &&
+          routingContract.mqttSoilEnabled === true &&
+          routingContract.mqttSoilReady === false && (
+            <div
+              data-testid="soil-capability-notready-banner"
+              className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2"
+            >
+              <span className="material-symbols-outlined text-[18px] shrink-0">pending</span>
+              <span>
+                {t('Tính năng hóa tính đất MQTT đã bật nhưng lược đồ máy chủ chưa sẵn sàng.')}
+              </span>
+            </div>
+          )}
+
+        {soilChemistrySensors.length > 0 && (
+          <div className="space-y-3">{soilChemistrySensors.map(renderSensorAccordion)}</div>
+        )}
+
+        {missingSoilTypes.length > 0 && (
+          <div className="grid grid-cols-1 gap-2.5">
+            {missingSoilTypes.map(soilType => {
+              const unitVal = SOIL_CHEMISTRY_CANONICAL_UNITS[soilType];
+              return (
+                <div
+                  key={soilType}
+                  data-testid={`missing-soil-slot-${soilType}`}
+                  className="p-3.5 rounded-xl border border-dashed border-[#CBD5E1] dark:border-[#334155] bg-[#F8FAFC] dark:bg-[#162032]/70 flex items-center justify-between gap-3 flex-wrap"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                        {getSensorTypeDisplayName(soilType, t)}
+                      </span>
+                      <span className="h-[26px] px-2 rounded-[6px] bg-white dark:bg-[#0F172A] border border-[#E2E8F0] dark:border-[#334155] font-mono text-xs text-[#475569] dark:text-[#CBD5E1] inline-flex items-center">
+                        {soilType}
+                      </span>
+                      <span className="h-[26px] px-2 rounded-[6px] bg-slate-100 dark:bg-slate-800 text-xs text-[#475569] dark:text-[#94A3B8] inline-flex items-center">
+                        {unitVal === 'NONE' ? t('Không đơn vị') : unitVal}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1">
+                      {t('Chưa khởi tạo cảm biến logic cho khu vực này.')}
+                    </p>
+                  </div>
+                  {!isOwner && onOpenAddSensor && (
+                    <button
+                      type="button"
+                      data-testid={`btn-add-soil-sensor-${soilType}`}
+                      onClick={() => onOpenAddSensor(soilType)}
+                      className="h-11 min-h-[44px] px-3.5 rounded-lg border border-[#1F5CA9]/50 dark:border-[#60A5FA]/60 text-[#1F5CA9] dark:text-[#60A5FA] hover:bg-blue-50 dark:hover:bg-blue-950/30 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">add</span>
+                      <span>{t('Thêm cảm biến')}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {statusData?.page.nextAfterSensorId && (
         <button
