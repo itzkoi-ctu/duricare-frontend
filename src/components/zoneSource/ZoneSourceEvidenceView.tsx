@@ -4,6 +4,7 @@ import type {
   ZoneSourceRecordingEvidence,
 } from '../../types/zoneSource';
 import { formatGmt7DateTime, formatRelativeAge } from '../../utils/zoneSourceValidation';
+import { getDataBasisMeta } from '../../utils/dataBasisLabels';
 import { getEvidenceStateMeta } from './zoneSourceLabels';
 
 interface ZoneSourceEvidenceViewProps {
@@ -58,6 +59,35 @@ export default function ZoneSourceEvidenceView({
             {t('Thuật toán')}: <strong className="font-mono">{evidence.algorithmVersion}</strong>
           </span>
         </div>
+
+        {(assignment.streamDataBasis ||
+          (evidence.state !== 'NEVER_RECORDED' && evidence.dataBasis)) && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {assignment.streamDataBasis && (() => {
+              const streamBasis = getDataBasisMeta(assignment.streamDataBasis, t);
+              return (
+                <span
+                  data-testid="evidence-declared-stream-basis"
+                  className={`h-[26px] px-2.5 rounded-[6px] text-xs font-semibold inline-flex items-center ${streamBasis.badgeClass}`}
+                >
+                  {t('Cơ sở luồng')}: {streamBasis.label}
+                </span>
+              );
+            })()}
+            {evidence.state !== 'NEVER_RECORDED' &&
+              evidence.dataBasis && (() => {
+                const evBasis = getDataBasisMeta(evidence.dataBasis, t);
+                return (
+                  <span
+                    data-testid="evidence-actual-record-basis"
+                    className={`h-[26px] px-2.5 rounded-[6px] text-xs font-semibold inline-flex items-center ${evBasis.badgeClass}`}
+                  >
+                    {t('Cơ sở bản ghi')}: {evBasis.label}
+                  </span>
+                );
+              })()}
+          </div>
+        )}
 
         {evidence.state === 'TIME_INCONSISTENT' && (
           <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200">

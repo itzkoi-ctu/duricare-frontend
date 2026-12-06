@@ -9,6 +9,7 @@ import type {
   ZoneSourceStatusSensorItem,
 } from '../../types/zoneSource';
 import { formatGmt7DateTime } from '../../utils/zoneSourceValidation';
+import { getDataBasisMeta } from '../../utils/dataBasisLabels';
 import { formatSensorUnit, getSensorTypeDisplayName } from './zoneSourceLabels';
 
 interface ZoneSourceHistoryTabProps {
@@ -141,6 +142,17 @@ export default function ZoneSourceHistoryTab({
                       )}
                       {isOpen ? t('Đang gán') : t('Đã ngừng gán')}
                     </span>
+                    {item.streamDataBasis && (() => {
+                      const basisMeta = getDataBasisMeta(item.streamDataBasis, t);
+                      return (
+                        <span
+                          data-testid={`history-stream-basis-${item.assignmentId}`}
+                          className={`h-[26px] px-2.5 rounded-[6px] text-xs font-semibold inline-flex items-center ${basisMeta.badgeClass}`}
+                        >
+                          {basisMeta.label}
+                        </span>
+                      );
+                    })()}
                     {item.registryState === 'RETIRED' && (
                       <span className="h-[26px] px-2.5 rounded-[6px] bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300 inline-flex items-center">
                         {t('Đã ngừng sử dụng')}

@@ -14,6 +14,7 @@ import {
   getAcquisitionSupportMeta,
   getSensorTypeDisplayName,
 } from './zoneSourceLabels';
+import { getDataBasisMeta } from '../../utils/dataBasisLabels';
 
 interface ZoneSourcePickerViewProps {
   targetSensor: ZoneSourceStatusSensorItem;
@@ -389,6 +390,17 @@ export default function ZoneSourcePickerView({
                       >
                         {supportMeta.label}
                       </span>
+                      {stream.dataBasis && (() => {
+                        const basisMeta = getDataBasisMeta(stream.dataBasis, t);
+                        return (
+                          <span
+                            data-testid={`picker-stream-basis-${stream.id}`}
+                            className={`h-[26px] px-2 rounded-[6px] text-[11px] font-semibold inline-flex items-center ${basisMeta.badgeClass}`}
+                          >
+                            {basisMeta.label}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <span className="h-[26px] px-2 rounded-[6px] bg-slate-100 dark:bg-slate-800 border border-[#E2E8F0] dark:border-[#334155] font-mono text-[11px] font-semibold inline-flex items-center">
                       {stream.sensorType}

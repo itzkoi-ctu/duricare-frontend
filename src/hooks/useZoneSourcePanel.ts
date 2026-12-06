@@ -11,14 +11,20 @@ import {
   getZoneSourceNodes,
   getZoneSourceOperation,
   getZoneSourceStatus,
+  parseMqttSoilApiError,
   parseZoneSourceApiError,
+  provisionZoneSensor,
 } from '../api/zoneSource';
 import type {
   ProviderDiscovery,
   RoutingContract,
   StreamDiscovery,
 } from '../types/farmVisual';
-import type { SensorMetadata } from '../types/sensor';
+import {
+  type SoilChemistryType,
+  type SensorMetadata,
+  type SensorProvisionResponse,
+} from '../types/sensor';
 import {
   toDecimalId,
   toDecimalVersion,
@@ -26,6 +32,7 @@ import {
   extractReceiptStream,
   type DecimalId,
   type IotLabMappingAdminItem,
+  type ParsedMqttSoilError,
   type ParsedZoneSourceError,
   type RetainedNodeMetadata,
   type StoredPendingZoneSourceOperation,
@@ -123,6 +130,28 @@ export type DrawerSubflow =
       receipt: ZoneSourceReceipt;
       pendingRecord: StoredPendingZoneSourceOperation;
       liveStatusError: ParsedZoneSourceError | null;
+    }
+  | {
+      view: 'ADD_SENSOR';
+      initialSensorType?: SoilChemistryType;
+    }
+  | {
+      view: 'ADD_SENSOR_RESULT';
+      sensor: SensorProvisionResponse;
+    }
+  | {
+      view: 'ADD_SENSOR_UNKNOWN';
+      sensorType: SoilChemistryType;
+      unit: string;
+      reason: string;
+      checkedAbsent: boolean;
+      error: ParsedMqttSoilError | null;
+    }
+  | {
+      view: 'ADD_SENSOR_MISMATCH';
+      sensorType: SoilChemistryType;
+      requestedUnit: string;
+      existingSensor: SensorMetadata | null;
     };
 
 export interface UseZoneSourcePanelParams {
@@ -158,6 +187,7 @@ export function useZoneSourcePanel({
   const zoneIdStr = zoneId != null ? String(zoneId) : null;
 
   const generationRef = useRef(0);
+  const addSensorGenerationRef = useRef(0);
   const selectionGenerationRef = useRef(0);
   const configureGenerationRef = useRef(0);
   const pickerGenerationRef = useRef(0);
@@ -229,6 +259,7 @@ export function useZoneSourcePanel({
   const [nodesLoading, setNodesLoading] = useState(false);
   const [nodesError, setNodesError] = useState<ParsedZoneSourceError | null>(null);
   const [routingContract, setRoutingContract] = useState<RoutingContract | null>(null);
+  const [routingContractError, setRoutingContractError] = useState<ParsedZoneSourceError | null>(null);
   const [iotLabMappings, setIotLabMappings] = useState<IotLabMappingAdminItem[]>([]);
   const [iotLabMappingsLoading, setIotLabMappingsLoading] = useState(false);
   const [iotLabMappingsError, setIotLabMappingsError] = useState<ParsedZoneSourceError | null>(null);
@@ -239,6 +270,12 @@ export function useZoneSourcePanel({
   const [checkingReceipt, setCheckingReceipt] = useState(false);
   const [storageUnavailable, setStorageUnavailable] = useState(false);
   const [inlineSubmitError, setInlineSubmitError] = useState<ParsedZoneSourceError | null>(null);
+
+  // Logical Sensor provisioning (PUT /api/zones/{zoneCode}/sensors/{sensorType})
+  const [addSensorSubmitting, setAddSensorSubmitting] = useState(false);
+  const [addSensorChecking, setAddSensorChecking] = useState(false);
+  const [addSensorError, setAddSensorError] = useState<ParsedMqttSoilError | null>(null);
+  const addSensorAbortRef = useRef<AbortController | null>(null);
 
   const isSameScope = useCallback((captured: ActiveScope): boolean => {
     const cur = scopeRef.current;
@@ -256,6 +293,11 @@ export function useZoneSourcePanel({
 
   const abortAll = useCallback(() => {
     statusAbortRef.current?.abort();
+    historyAbortRef.current?.abort();
+    pickerAbortRef.current?.abort();
+    configureAbortRef.current?.abort();
+    submitAbortRef.current?.abort();
+    addSensorAbortRef.current?.abort();
     historyAbortRef.current?.abort();
     pickerAbortRef.current?.abort();
     configureAbortRef.current?.abort();
@@ -286,6 +328,11 @@ export function useZoneSourcePanel({
 
       if (!append) {
         statusAbortRef.current?.abort();
+    historyAbortRef.current?.abort();
+    pickerAbortRef.current?.abort();
+    configureAbortRef.current?.abort();
+    submitAbortRef.current?.abort();
+    addSensorAbortRef.current?.abort();
       }
       const controller = new AbortController();
       statusAbortRef.current = controller;
@@ -406,18 +453,39 @@ export function useZoneSourcePanel({
     [historyNextAfterId, isSameScope]
   );
 
+  const loadRoutingContract = useCallback(async () => {
+    const captured = { ...scopeRef.current };
+    if (!captured.isOpen || isOwner) return;
+    try {
+      const contract = await getSafeRoutingContract();
+      if (!isSameScope(captured)) return;
+      setRoutingContract(contract);
+      setRoutingContractError(null);
+    } catch (err) {
+      if (!isSameScope(captured)) return;
+      setRoutingContractError(parseZoneSourceApiError(err));
+    }
+  }, [isOwner, isSameScope]);
+
   const loadProvidersAndContract = useCallback(async () => {
     const captured = { ...scopeRef.current };
     if (!captured.isOpen || isOwner) return;
     setProvidersLoading(true);
     try {
-      const [provPage, contract] = await Promise.all([
+      const [provRes, contractRes] = await Promise.allSettled([
         getSafeSourceProviders({ limit: 50, includeRetired: filterIncludeRetired }),
-        getSafeRoutingContract().catch(() => null),
+        getSafeRoutingContract(),
       ]);
       if (!isSameScope(captured)) return;
-      setProviders(provPage.items);
-      if (contract) setRoutingContract(contract);
+      if (provRes.status === 'fulfilled') {
+        setProviders(provRes.value.items);
+      }
+      if (contractRes.status === 'fulfilled') {
+        setRoutingContract(contractRes.value);
+        setRoutingContractError(null);
+      } else {
+        setRoutingContractError(parseZoneSourceApiError(contractRes.reason));
+      }
     } catch {
       // handled per picker error if needed
     } finally {
@@ -585,6 +653,7 @@ export function useZoneSourcePanel({
   // Reset & initialize whenever drawer opens or zone/farm/actor switches
   useEffect(() => {
     generationRef.current += 1;
+    addSensorGenerationRef.current += 1;
     selectionGenerationRef.current += 1;
     configureGenerationRef.current += 1;
     pickerGenerationRef.current += 1;
@@ -654,7 +723,16 @@ export function useZoneSourcePanel({
       setRetainedNode(null);
     }
 
+    setAddSensorError(null);
+    setAddSensorSubmitting(false);
+    setAddSensorChecking(false);
+    setRoutingContractError(null);
+    addSensorAbortRef.current?.abort();
+
     void loadSourceStatus();
+    if (!isOwner) {
+      void loadRoutingContract();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, zoneCode, farmId, zoneIdStr, actorDecimalId, isOwner]);
 
@@ -993,6 +1071,8 @@ export function useZoneSourcePanel({
   );
 
   const selectTab = useCallback((tab: DrawerTab) => {
+    addSensorGenerationRef.current += 1;
+    addSensorAbortRef.current?.abort();
     configureGenerationRef.current += 1;
     configureAbortRef.current?.abort();
     selectionGenerationRef.current += 1;
@@ -1003,19 +1083,34 @@ export function useZoneSourcePanel({
     configureGenerationRef.current += 1;
     configureAbortRef.current?.abort();
     selectionGenerationRef.current += 1;
-    if (submitting || checkingReceipt || subflow.view === 'UNKNOWN' || formDirty) {
+    if (
+      submitting ||
+      checkingReceipt ||
+      addSensorSubmitting ||
+      addSensorChecking ||
+      subflow.view === 'UNKNOWN' ||
+      subflow.view === 'ADD_SENSOR_UNKNOWN' ||
+      formDirty
+    ) {
       setLeaveIntent('CLOSE');
       setLeaveConfirmOpen(true);
       return;
     }
+    addSensorGenerationRef.current += 1;
+    addSensorAbortRef.current?.abort();
     onClose();
-  }, [checkingReceipt, formDirty, onClose, subflow.view, submitting]);
+  }, [addSensorChecking, addSensorSubmitting, checkingReceipt, formDirty, onClose, subflow.view, submitting]);
 
   const confirmLeave = useCallback(() => {
+    addSensorGenerationRef.current += 1;
+    addSensorAbortRef.current?.abort();
     configureGenerationRef.current += 1;
     configureAbortRef.current?.abort();
     selectionGenerationRef.current += 1;
     setLeaveConfirmOpen(false);
+    setAddSensorSubmitting(false);
+    setAddSensorChecking(false);
+    setAddSensorError(null);
     if (leaveIntent === 'BACK') {
       setFormDirty(false);
       setInlineSubmitError(null);
@@ -1036,6 +1131,8 @@ export function useZoneSourcePanel({
     configureAbortRef.current?.abort();
     selectionGenerationRef.current += 1;
     if (subflow.view === 'REGISTER_STREAM' && retainedNode && !formDirty) {
+      addSensorGenerationRef.current += 1;
+      addSensorAbortRef.current?.abort();
       setSubflow({
         view: 'PARTIAL_NODE_RETAINED',
         retainedNode,
@@ -1043,14 +1140,193 @@ export function useZoneSourcePanel({
       });
       return;
     }
-    if (formDirty || submitting) {
+    if (formDirty || submitting || addSensorSubmitting || addSensorChecking) {
       setLeaveIntent('BACK');
       setLeaveConfirmOpen(true);
       return;
     }
+    addSensorGenerationRef.current += 1;
+    addSensorAbortRef.current?.abort();
     setInlineSubmitError(null);
+    setAddSensorError(null);
     setSubflow({ view: 'MAIN' });
-  }, [formDirty, retainedNode, subflow, submitting]);
+  }, [addSensorChecking, addSensorSubmitting, formDirty, retainedNode, subflow, submitting]);
+
+  const openAddSensor = useCallback(
+    (initialSensorType?: SoilChemistryType) => {
+      if (isOwner) return;
+      addSensorGenerationRef.current += 1;
+      addSensorAbortRef.current?.abort();
+      setAddSensorSubmitting(false);
+      setAddSensorChecking(false);
+      setInlineSubmitError(null);
+      setAddSensorError(null);
+      setFormDirty(false);
+      setSubflow({ view: 'ADD_SENSOR', initialSensorType });
+    },
+    [isOwner]
+  );
+
+  const submitAddSensor = useCallback(
+    async (sensorType: SoilChemistryType, unit: string, reason: string) => {
+      const captured = { ...scopeRef.current };
+      if (!captured.isOpen || !captured.zoneCode || isOwner) return;
+
+      const provGen = ++addSensorGenerationRef.current;
+      addSensorAbortRef.current?.abort();
+      const controller = new AbortController();
+      addSensorAbortRef.current = controller;
+
+      setAddSensorSubmitting(true);
+      setAddSensorError(null);
+
+      try {
+        const { sensor } = await provisionZoneSensor(
+          captured.zoneCode,
+          sensorType,
+          { unit, reason },
+          controller.signal
+        );
+        if (provGen !== addSensorGenerationRef.current || !isSameScope(captured)) return;
+        setFormDirty(false);
+        setAddSensorError(null);
+        setSubflow({ view: 'ADD_SENSOR_RESULT', sensor });
+        void loadSourceStatus();
+      } catch (err) {
+        if (provGen !== addSensorGenerationRef.current || !isSameScope(captured)) return;
+        if ((err as { name?: string })?.name === 'CanceledError' || (err as { code?: string })?.code === 'ERR_CANCELED') {
+          return;
+        }
+        const parsed = parseMqttSoilApiError(err);
+        setAddSensorError(parsed);
+
+        if (parsed.isConflict || parsed.status === 409) {
+          let existingSensor: SensorMetadata | null = null;
+          try {
+            const sensors = await getSafeZoneSensors(captured.zoneCode);
+            if (provGen !== addSensorGenerationRef.current || !isSameScope(captured)) return;
+            existingSensor = sensors.find(s => s.type === sensorType) ?? null;
+          } catch {
+            if (provGen !== addSensorGenerationRef.current || !isSameScope(captured)) return;
+            existingSensor = null;
+          }
+          setFormDirty(false);
+          setSubflow({
+            view: 'ADD_SENSOR_MISMATCH',
+            sensorType,
+            requestedUnit: unit,
+            existingSensor,
+          });
+          return;
+        }
+
+        if (parsed.isNetworkOrTimeout || parsed.status >= 500) {
+          if (!parsed.isDisabled && !parsed.isSchemaNotReady && !parsed.isCatalogInvalid) {
+            setFormDirty(false);
+            setSubflow({
+              view: 'ADD_SENSOR_UNKNOWN',
+              sensorType,
+              unit,
+              reason,
+              checkedAbsent: false,
+              error: parsed,
+            });
+          }
+        }
+      } finally {
+        if (provGen === addSensorGenerationRef.current && isSameScope(captured)) {
+          setAddSensorSubmitting(false);
+        }
+      }
+    },
+    [isOwner, isSameScope, loadSourceStatus]
+  );
+
+  const checkAddSensorOutcome = useCallback(
+    async (sensorType: SoilChemistryType, requestedUnit: string, reason: string) => {
+      const captured = { ...scopeRef.current };
+      if (!captured.isOpen || !captured.zoneCode || isOwner) return;
+
+      const checkGen = ++addSensorGenerationRef.current;
+      setAddSensorChecking(true);
+      try {
+        const sensors = await getSafeZoneSensors(captured.zoneCode);
+        if (checkGen !== addSensorGenerationRef.current || !isSameScope(captured)) return;
+        const found = sensors.find(s => s.type === sensorType) ?? null;
+        if (!found) {
+          setSubflow({
+            view: 'ADD_SENSOR_UNKNOWN',
+            sensorType,
+            unit: requestedUnit,
+            reason,
+            checkedAbsent: true,
+            error: null,
+          });
+          return;
+        }
+
+        // Exact raw unit comparison — never coerce missing/null unit to canonical 'NONE'
+        if (typeof found.unit === 'string' && found.unit === requestedUnit) {
+          const syntheticResult: SensorProvisionResponse = {
+            id: found.id,
+            zoneCode: captured.zoneCode,
+            type: sensorType,
+            unit: found.unit,
+            created: false,
+          };
+          setSubflow({ view: 'ADD_SENSOR_RESULT', sensor: syntheticResult });
+          void loadSourceStatus();
+          return;
+        }
+
+        setSubflow({
+          view: 'ADD_SENSOR_MISMATCH',
+          sensorType,
+          requestedUnit,
+          existingSensor: found,
+        });
+      } catch (err) {
+        if (checkGen !== addSensorGenerationRef.current || !isSameScope(captured)) return;
+        const parsed = parseMqttSoilApiError(err);
+        setSubflow({
+          view: 'ADD_SENSOR_UNKNOWN',
+          sensorType,
+          unit: requestedUnit,
+          reason,
+          checkedAbsent: false,
+          error: parsed,
+        });
+      } finally {
+        if (checkGen === addSensorGenerationRef.current && isSameScope(captured)) {
+          setAddSensorChecking(false);
+        }
+      }
+    },
+    [isOwner, isSameScope, loadSourceStatus]
+  );
+
+  const openAssignForProvisionedSensor = useCallback(
+    (sensor: SensorProvisionResponse) => {
+      addSensorGenerationRef.current += 1;
+      addSensorAbortRef.current?.abort();
+      const sensorId = toDecimalId(sensor.id, 'sensorId');
+      setInlineSubmitError(null);
+      setAddSensorError(null);
+      setFormDirty(false);
+      setFilterSensorType(sensor.type);
+      setSelectedPickerStreamId(null);
+      setSelectedStreamDetail(null);
+      setStreamDetailError(null);
+      setSubflow({
+        view: 'PICKER',
+        targetSensorId: sensorId,
+        mode: 'ASSIGN',
+      });
+      void loadProvidersAndContract();
+      void loadPickerStreams({ append: false, sensorType: sensor.type });
+    },
+    [loadPickerStreams, loadProvidersAndContract]
+  );
 
   const openPickerForSensor = useCallback(
     (
@@ -1058,6 +1334,8 @@ export function useZoneSourcePanel({
       mode: 'ASSIGN' | 'REPLACE',
       replacingAssignment?: ZoneSourceAssignmentItem
     ) => {
+      addSensorGenerationRef.current += 1;
+      addSensorAbortRef.current?.abort();
       configureGenerationRef.current += 1;
       configureAbortRef.current?.abort();
       selectionGenerationRef.current += 1;
@@ -1091,6 +1369,8 @@ export function useZoneSourcePanel({
       setInlineSubmitError(null);
       const captured = { ...scopeRef.current };
       const configureGen = ++configureGenerationRef.current;
+      addSensorGenerationRef.current += 1;
+      addSensorAbortRef.current?.abort();
       configureAbortRef.current?.abort();
       const controller = new AbortController();
       configureAbortRef.current = controller;
@@ -1273,6 +1553,8 @@ export function useZoneSourcePanel({
     nodesError,
     loadNodesForProvider,
     routingContract,
+    routingContractError,
+    loadRoutingContract,
     iotLabMappings,
     iotLabMappingsLoading,
     iotLabMappingsError,
@@ -1284,6 +1566,14 @@ export function useZoneSourcePanel({
     storageUnavailable,
     inlineSubmitError,
     setInlineSubmitError,
+    addSensorSubmitting,
+    addSensorChecking,
+    addSensorError,
+    setAddSensorError,
+    openAddSensor,
+    submitAddSensor,
+    checkAddSensorOutcome,
+    openAssignForProvisionedSensor,
     submitCommand,
     checkPendingReceipt,
     retrySamePendingRequest,

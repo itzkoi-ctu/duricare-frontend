@@ -7,12 +7,12 @@ import { GROWTH_STAGE_LABELS, type GrowthStage } from '../types/zone';
 import SoilMoistureSparkline from './SoilMoistureSparkline';
 import {
   SOIL_METRIC_META,
-  STATUS_STYLES,
   formatMetricValue,
   getStatusLabel,
   formatProvenanceLabel,
   formatTimeHHmm,
 } from '../utils/metricLabels';
+import { formatSoilDisplayUnit, getDataBasisMeta } from '../utils/dataBasisLabels';
 
 interface ZoneCardProps {
   zone: ZoneOverview;
@@ -319,7 +319,7 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
                 const status = metric.status;
                 const isError = status === 'SENSOR_ERROR';
                 const isNoSignal = status === 'NO_SIGNAL';
-                const style = STATUS_STYLES[status] ?? STATUS_STYLES.NO_TARGET;
+                const basisMeta = getDataBasisMeta(metric.dataBasis, t);
 
                 let displayVal: string;
                 if (isError) {
@@ -327,7 +327,16 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
                 } else if (isNoSignal || metric.value == null) {
                   displayVal = '--';
                 } else {
-                  displayVal = formatMetricValue(metric.value, metric.unit, status);
+                  const unitStr = formatSoilDisplayUnit(metric.unit, t, {
+                    unitlessWhenNull: key === 'ph',
+                  });
+                  const hideCompactUnit =
+                    unitStr === t('Không đơn vị') || unitStr === t('Chưa rõ đơn vị');
+                  displayVal = formatMetricValue(
+                    metric.value,
+                    hideCompactUnit ? null : unitStr,
+                    status
+                  );
                 }
 
                 return (
@@ -335,8 +344,8 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
                     key={key}
                     data-testid={`soil-preview-${key}`}
                     data-status={status}
-                    title={`${t(meta.label)}: ${getStatusLabel(key, status)}`}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-medium border ${style.badgeBg} ${style.borderColor} ${
+                    title={`${t(meta.label)}: ${getStatusLabel(key, status)} · ${basisMeta.label}`}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-medium border bg-surface border-border/70 ${
                       isError ? 'text-coral' : isNoSignal ? 'text-gray' : 'text-text'
                     }`}
                   >
@@ -344,6 +353,14 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
                       {meta.symbol}
                     </span>
                     <span>{displayVal}</span>
+                    {!isError && !isNoSignal && metric.value != null && (
+                      <span
+                        data-testid={`soil-preview-basis-${key}`}
+                        className={`ml-0.5 px-1.5 py-0.5 rounded-[4px] text-[9px] font-semibold ${basisMeta.badgeClass}`}
+                      >
+                        {basisMeta.label}
+                      </span>
+                    )}
                   </span>
                 );
               })}
