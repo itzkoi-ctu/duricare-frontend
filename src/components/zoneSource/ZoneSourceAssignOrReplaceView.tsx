@@ -31,6 +31,7 @@ import {
   getMappingStateMeta,
   getSensorTypeDisplayName,
 } from './zoneSourceLabels';
+import { getDataBasisMeta } from '../../utils/dataBasisLabels';
 
 interface ZoneSourceAssignOrReplaceViewProps {
   mode: 'ASSIGN' | 'CONFIGURE' | 'REPLACE';
@@ -882,14 +883,27 @@ export default function ZoneSourceAssignOrReplaceView({
       )}
 
       {/* Fixed Sensor Summary */}
-      <div className="p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-[#162032] border border-[#E2E8F0] dark:border-[#334155] text-xs space-y-1">
+      <div className="p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-[#162032] border border-[#E2E8F0] dark:border-[#334155] text-xs space-y-1.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
             {getSensorTypeDisplayName(targetSensor.sensorType, t)} (#{targetSensor.sensorId} · {formatSensorUnit(targetSensor.unit, t)})
           </span>
-          <span className="h-[26px] px-2.5 rounded-[6px] bg-blue-50 dark:bg-blue-950/60 text-[#1F5CA9] dark:text-[#60A5FA] font-mono font-semibold inline-flex items-center">
-            {isIotLab ? 'IOTLAB_HTTP' : 'MQTT'} · #{newStreamIdStr}
-          </span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {streamDetail.dataBasis && (() => {
+              const basisMeta = getDataBasisMeta(streamDetail.dataBasis, t);
+              return (
+                <span
+                  data-testid="assign-stream-basis-badge"
+                  className={`h-[26px] px-2.5 rounded-[6px] text-xs font-semibold inline-flex items-center ${basisMeta.badgeClass}`}
+                >
+                  {t('Cơ sở luồng')}: {basisMeta.label}
+                </span>
+              );
+            })()}
+            <span className="h-[26px] px-2.5 rounded-[6px] bg-blue-50 dark:bg-blue-950/60 text-[#1F5CA9] dark:text-[#60A5FA] font-mono font-semibold inline-flex items-center">
+              {isIotLab ? 'IOTLAB_HTTP' : 'MQTT'} · #{newStreamIdStr}
+            </span>
+          </div>
         </div>
       </div>
 

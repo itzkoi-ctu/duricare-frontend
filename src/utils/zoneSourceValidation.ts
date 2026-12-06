@@ -1,4 +1,10 @@
-import { ALL_SENSOR_TYPES, type SensorType } from '../types/sensor';
+import {
+  ALL_SENSOR_TYPES,
+  SOIL_CHEMISTRY_CANONICAL_UNITS,
+  isSoilChemistryType,
+  type SensorProvisionRequestBody,
+  type SensorType,
+} from '../types/sensor';
 import {
   isValidDecimalVersion,
   isValidPositiveDecimalId,
@@ -10,6 +16,7 @@ import {
   type ZoneSourceOperationRequest,
 } from '../types/zoneSource';
 import { checkTextBoundary, stripJavaWhitespace } from './farmValidation';
+export { stripJavaWhitespace };
 
 const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -121,6 +128,8 @@ export function canonicalSerializeZoneSourceBody(
   if (command.kind === 'REGISTER_STREAM') {
     if (!('nodeId' in map)) map.nodeId = null;
     if (!('mqttTopic' in map)) map.mqttTopic = null;
+    // IMPORTANT (MQTT-SOIL-001): Optional `dataBasis` participates in canonical hashing
+    // ONLY when explicitly supplied. Absence MUST stay absent so legacy commands remain unchanged.
   }
   const sortedKeys = Object.keys(map).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const pairs = sortedKeys.map(key => {
@@ -253,9 +262,19 @@ export function validateZoneSourceOperationRequest(
       push('nodeId', 'MUTUALLY_EXCLUSIVE_NODE_OR_TOPIC');
     } else if (hasNode) {
       if (!isValidPositiveDecimalId(command.nodeId)) push('nodeId', 'INVALID_ID');
+      if (command.dataBasis !== undefined) {
+        push('dataBasis', 'DATA_BASIS_FORBIDDEN_ON_NODE');
+      }
     } else {
       const topicErr = validateThreeLevelMqttTopic(command.mqttTopic);
       if (topicErr) push('mqttTopic', topicErr);
+      if (
+        command.dataBasis !== undefined &&
+        command.dataBasis !== 'UNVERIFIED_TELEMETRY' &&
+        command.dataBasis !== 'SYNTHETIC_TEST'
+      ) {
+        push('dataBasis', 'INVALID_DATA_BASIS');
+      }
     }
   } else if (command.kind === 'ASSIGN' || command.kind === 'REPLACE') {
     const zoneCodeErr = validateStrictText(command.zoneCode, {
@@ -409,4 +428,82 @@ export function formatRelativeAge(
   }
   const days = Math.floor(hours / 24);
   return lang === 'vi' ? `${days} ngày trước` : `${days}d ago`;
+}
+
+export const MAX_SENSOR_PROVISION_BYTES = 4096;
+
+/**
+ * Matches Java SensorProvisionRequest.parse:
+ * Rejects NUL and ISO controls (0x0000..0x001F, 0x007F..0x009F) EXCEPT LF ('\n') and TAB ('\t').
+ */
+export function hasSensorProvisionDisallowedControl(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code === 0x000a || code === 0x0009) continue;
+    if ((code >= 0x0000 && code <= 0x001f) || (code >= 0x007f && code <= 0x009f)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface SensorProvisionValidationResult {
+  valid: boolean;
+  fieldErrors: Record<string, string>;
+  normalizedBody?: SensorProvisionRequestBody;
+}
+
+export function validateSensorProvisionInput(
+  input: { sensorType: string; unit: string; reason: string },
+  t: (k: string, values?: readonly (string | number | null)[]) => string = (k, vals) => {
+    if (!vals || vals.length === 0) return k;
+    return vals.reduce<string>(
+      (acc, v, idx) => acc.replace(new RegExp(`\\{${idx}\\}`, 'g'), String(v ?? '')),
+      k
+    );
+  }
+): SensorProvisionValidationResult {
+  const fieldErrors: Record<string, string> = {};
+
+  if (!isSoilChemistryType(input.sensorType)) {
+    fieldErrors.sensorType = t('Chỉ hỗ trợ thêm 5 loại cảm biến hóa tính đất.');
+  } else {
+    const expectedUnit = SOIL_CHEMISTRY_CANONICAL_UNITS[input.sensorType];
+    if (input.unit !== expectedUnit) {
+      fieldErrors.unit = t('Đơn vị đo không khớp đơn vị chuẩn ({0}).', [expectedUnit]);
+    }
+  }
+
+  const rawReason = typeof input.reason === 'string' ? input.reason : '';
+  const stripped = stripJavaWhitespace(rawReason);
+
+  if (checkTextBoundary(rawReason) !== 'OK') {
+    fieldErrors.reason = checkTextBoundary(rawReason) === 'TEXT_NUL'
+      ? t('Lý do không được chứa ký tự NUL.')
+      : t('Lý do chứa ký tự Unicode không hợp lệ.');
+  } else if (hasSensorProvisionDisallowedControl(stripped)) {
+    fieldErrors.reason = t('Lý do chứa ký tự điều khiển không hợp lệ.');
+  } else if (stripped.length === 0) {
+    fieldErrors.reason = t('Vui lòng nhập lý do.');
+  } else if (stripped.length > 1000) {
+    fieldErrors.reason = t('Lý do không được vượt quá 1.000 ký tự.');
+  } else {
+    const rawBytes = getUtf8ByteLength(JSON.stringify({ unit: input.unit, reason: rawReason }));
+    if (rawBytes > MAX_SENSOR_PROVISION_BYTES) {
+      fieldErrors.reason = t('Nội dung yêu cầu vượt quá giới hạn 4.096 byte UTF-8.');
+    }
+  }
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return { valid: false, fieldErrors };
+  }
+
+  return {
+    valid: true,
+    fieldErrors: {},
+    normalizedBody: {
+      unit: input.unit,
+      reason: stripped,
+    },
+  };
 }

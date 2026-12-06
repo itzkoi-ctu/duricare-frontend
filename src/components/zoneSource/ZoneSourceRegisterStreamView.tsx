@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../../i18n';
 import { getZoneSourceErrorMessage } from '../../api/zoneSource';
-import { ALL_SENSOR_TYPES, type SensorType } from '../../types/sensor';
-import type { ProviderDiscovery } from '../../types/farmVisual';
+import { ALL_SENSOR_TYPES, SOIL_CHEMISTRY_TYPES, type SensorType } from '../../types/sensor';
+import type { ProviderDiscovery, RoutingContract } from '../../types/farmVisual';
 import type {
   DecimalId,
   ParsedZoneSourceError,
@@ -25,6 +25,8 @@ interface ZoneSourceRegisterStreamViewProps {
   nodesLoading: boolean;
   nodesError: ParsedZoneSourceError | null;
   prefillNode?: RetainedNodeMetadata | null;
+  routingContract?: RoutingContract | null;
+  routingContractError?: ParsedZoneSourceError | null;
   submitting: boolean;
   storageUnavailable: boolean;
   serverError: ParsedZoneSourceError | null;
@@ -41,6 +43,7 @@ const LEGACY_MQTT_SUPPORTED_TYPES = new Set<SensorType>([
   'HUMIDITY',
   'SOIL_MOISTURE',
 ]);
+const SOIL_CHEMISTRY_SET = new Set<string>(SOIL_CHEMISTRY_TYPES);
 
 export default function ZoneSourceRegisterStreamView({
   zoneCode,
@@ -49,6 +52,8 @@ export default function ZoneSourceRegisterStreamView({
   nodesLoading,
   nodesError,
   prefillNode,
+  routingContract,
+  routingContractError,
   submitting,
   storageUnavailable,
   serverError,
@@ -72,6 +77,9 @@ export default function ZoneSourceRegisterStreamView({
   const [mqttTopic, setMqttTopic] = useState<string>(`durian/${zoneCode}/sensors`);
   const [externalId, setExternalId] = useState<string>('');
   const [sensorType, setSensorType] = useState<SensorType>('SOIL_MOISTURE');
+  const [dataBasis, setDataBasis] = useState<'UNVERIFIED_TELEMETRY' | 'SYNTHETIC_TEST'>(
+    'UNVERIFIED_TELEMETRY'
+  );
   const [reason, setReason] = useState<string>('');
   const [clientErrors, setClientErrors] = useState<Record<string, string>>({});
 
@@ -165,6 +173,7 @@ export default function ZoneSourceRegisterStreamView({
       externalId,
       sensorType,
       reason,
+      ...(bindMode === 'MQTT_TOPIC' ? { dataBasis } : {}),
     };
     onSubmit(command);
   };
@@ -333,10 +342,118 @@ export default function ZoneSourceRegisterStreamView({
             </p>
           )}
           {!LEGACY_MQTT_SUPPORTED_TYPES.has(sensorType) && (
-            <p className="text-xs text-amber-700 dark:text-amber-300">
-              {t('Lưu ý: Kênh MQTT truyền thống chỉ hỗ trợ Nhiệt độ, Độ ẩm không khí, Độ ẩm đất.')}
-            </p>
+            SOIL_CHEMISTRY_SET.has(sensorType) ? (
+              routingContractError ? (
+                <p
+                  data-testid="stream-soil-capability-error"
+                  className="text-xs text-amber-700 dark:text-amber-300"
+                >
+                  {t('Không thể kiểm tra trạng thái cấu hình hóa tính đất từ máy chủ.')}
+                </p>
+              ) : routingContract?.mqttSoilEnabled === false ? (
+                <p
+                  data-testid="stream-soil-capability-disabled"
+                  className="text-xs text-amber-700 dark:text-amber-300"
+                >
+                  {t('Tính năng hóa tính đất MQTT đang TẮT trên máy chủ.')}
+                </p>
+              ) : routingContract?.mqttSoilEnabled === true &&
+                routingContract?.mqttSoilReady === false ? (
+                <p
+                  data-testid="stream-soil-capability-notready"
+                  className="text-xs text-amber-700 dark:text-amber-300"
+                >
+                  {t('Tính năng hóa tính đất MQTT đã bật nhưng lược đồ máy chủ chưa sẵn sàng.')}
+                </p>
+              ) : routingContract?.mqttSoilEnabled &&
+                routingContract?.mqttSoilReady &&
+                (!routingContract.mqttSoilSupportedTypes ||
+                  routingContract.mqttSoilSupportedTypes.includes(sensorType)) ? (
+                <p
+                  data-testid="stream-soil-capability-ready"
+                  className="text-xs text-emerald-700 dark:text-emerald-300"
+                >
+                  {t('Hóa tính đất MQTT đang BẬT và hỗ trợ loại cảm biến này.')}
+                </p>
+              ) : (
+                <p className="text-xs text-amber-700 dark:text-amber-300">
+                  {t('Lưu ý: Kiểm tra khả năng hỗ trợ hóa tính đất MQTT trên máy chủ trước khi gán.')}
+                </p>
+              )
+            ) : (
+              <p className="text-xs text-amber-700 dark:text-amber-300">
+                {t('Lưu ý: Kênh MQTT truyền thống chỉ hỗ trợ Nhiệt độ, Độ ẩm không khí, Độ ẩm đất.')}
+              </p>
+            )
           )}
+
+          {/* Data Basis Radio Cards (MQTT Topic only — hidden & omitted for IoTLab/Node) */}
+          <div className="pt-2 space-y-2" data-testid="stream-data-basis-group">
+            <span className="block text-xs font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+              {t('Cơ sở dữ liệu khai báo (Data Basis)')}
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label
+                data-testid="stream-basis-unverified"
+                className={`p-3 rounded-xl border cursor-pointer transition-colors flex items-start gap-2.5 ${
+                  dataBasis === 'UNVERIFIED_TELEMETRY'
+                    ? 'border-[#1F5CA9] bg-blue-50/70 dark:border-[#60A5FA] dark:bg-blue-950/30'
+                    : 'border-[#CBD5E1] dark:border-[#334155] bg-white dark:bg-[#0F172A]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="streamDataBasis"
+                  value="UNVERIFIED_TELEMETRY"
+                  checked={dataBasis === 'UNVERIFIED_TELEMETRY'}
+                  disabled={submitting}
+                  onChange={() => setDataBasis('UNVERIFIED_TELEMETRY')}
+                  className="mt-1 accent-[#1F5CA9]"
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-xs font-bold text-[#0F172A] dark:text-[#F8FAFC]">
+                    {t('Chưa kiểm chứng (Mặc định)')}
+                  </div>
+                  <div className="text-[11px] font-mono text-[#475569] dark:text-[#94A3B8]">
+                    UNVERIFIED_TELEMETRY
+                  </div>
+                  <p className="text-[11px] text-[#475569] dark:text-[#CBD5E1] leading-snug">
+                    {t('Thiết bị/luồng MQTT thật nhưng chưa đối chuẩn tại vườn.')}
+                  </p>
+                </div>
+              </label>
+
+              <label
+                data-testid="stream-basis-synthetic"
+                className={`p-3 rounded-xl border cursor-pointer transition-colors flex items-start gap-2.5 ${
+                  dataBasis === 'SYNTHETIC_TEST'
+                    ? 'border-amber-600 bg-amber-50/80 dark:border-amber-400 dark:bg-amber-950/30'
+                    : 'border-[#CBD5E1] dark:border-[#334155] bg-white dark:bg-[#0F172A]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="streamDataBasis"
+                  value="SYNTHETIC_TEST"
+                  checked={dataBasis === 'SYNTHETIC_TEST'}
+                  disabled={submitting}
+                  onChange={() => setDataBasis('SYNTHETIC_TEST')}
+                  className="mt-1 accent-amber-600"
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                    {t('Mô phỏng / kiểm thử')}
+                  </div>
+                  <div className="text-[11px] font-mono text-amber-700 dark:text-amber-300">
+                    SYNTHETIC_TEST
+                  </div>
+                  <p className="text-[11px] text-amber-800 dark:text-amber-200/90 leading-snug">
+                    {t('Dữ liệu mô phỏng (như Wokwi) hoặc kiểm thử; luôn gắn nhãn riêng.')}
+                  </p>
+                </div>
+              </label>
+            </div>
+          </div>
         </div>
       )}
 

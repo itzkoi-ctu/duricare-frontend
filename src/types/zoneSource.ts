@@ -53,6 +53,7 @@ export interface ZoneSourceRecordingEvidence {
   ageSeconds: number | null;
   thresholdSeconds: number;
   algorithmVersion: string;
+  dataBasis?: string | null;
 }
 
 export interface ZoneSourceMappingSummary {
@@ -88,6 +89,7 @@ export interface ZoneSourceAssignmentItem {
   registryState: RegistryState;
   assignmentState: AssignmentState;
   acquisitionSupport: AcquisitionSupport;
+  streamDataBasis?: string | null;
   recordingEvidence: ZoneSourceRecordingEvidence;
   // ADMIN-only fields (strictly omitted for OWNER responses)
   createdBy?: DecimalId;
@@ -195,6 +197,7 @@ export interface RegisterStreamOperationRequest {
   mqttTopic: string | null;
   externalId: string;
   sensorType: SensorType;
+  dataBasis?: 'UNVERIFIED_TELEMETRY' | 'SYNTHETIC_TEST';
   reason: string;
 }
 
@@ -481,9 +484,44 @@ export type ZoneSourceErrorCode =
   | 'ZS_IDENTITY_CONFLICT'
   | 'ZS_ASSIGNMENT_TIME'
   | 'ZS_VERSION_EXHAUSTED'
+  | 'MS_DISABLED'
+  | 'MS_SCHEMA_NOT_READY'
+  | 'MS_UNIT_MISMATCH'
+  | 'MS_UNIT_HISTORY_UNVERIFIED'
   | 'SOURCE_METADATA_DISABLED'
   | 'FV_DISABLED'
   | 'UNSAFE_NUMERIC_ID';
+
+export type MqttSoilErrorCode =
+  | 'MS_VALIDATION'
+  | 'MS_ZONE_NOT_FOUND'
+  | 'MS_UNIT_MISMATCH'
+  | 'MS_DISABLED'
+  | 'MS_SCHEMA_NOT_READY'
+  | 'MS_SENSOR_CATALOG_INVALID'
+  | 'MS_STORE_UNAVAILABLE'
+  | 'UNSAFE_NUMERIC_ID';
+
+export interface MqttSoilFieldError {
+  field: string;
+  message: string;
+}
+
+export interface ParsedMqttSoilError {
+  status: number;
+  isMqttSoilEnvelope: boolean;
+  code: MqttSoilErrorCode | string;
+  message: string;
+  fieldErrors: MqttSoilFieldError[];
+  isNetworkOrTimeout: boolean;
+  isDisabled: boolean;
+  isSchemaNotReady: boolean;
+  isCatalogInvalid: boolean;
+  isConflict: boolean;
+  isNotFound: boolean;
+  isUnauthorized: boolean;
+  isForbidden: boolean;
+}
 
 export interface ZoneSourceFieldError {
   field: string;

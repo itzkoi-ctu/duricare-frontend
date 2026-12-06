@@ -4,6 +4,7 @@ import { t, getLocale } from '../../i18n';
 import { useOverviewContext } from '../../context/OverviewContext';
 import { GROWTH_STAGE_LABELS, type GrowthStage } from '../../types/zone';
 import { formatMetricValue } from '../../utils/metricLabels';
+import { getDataBasisMeta } from '../../utils/dataBasisLabels';
 
 export interface AgentIoTContextRailProps {
   zoneCode?: string;
@@ -278,10 +279,21 @@ export default function AgentIoTContextRail({
           </span>
         </div>
         {activeZone?.soilProfile?.ph?.value != null && (
-          <div className="flex items-center justify-between py-1 border-t border-[#f1f5f9] dark:border-border/30">
+          <div className="flex items-center justify-between gap-2 py-1 border-t border-[#f1f5f9] dark:border-border/30">
             <span className="text-slate-500 dark:text-slate-400">pH {t('đất')}:</span>
-            <span className="font-semibold text-[#0f172a] dark:text-text">
-              {activeZone.soilProfile.ph.value}
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#0f172a] dark:text-text">
+              <span>{activeZone.soilProfile.ph.value}</span>
+              {activeZone.soilProfile.ph.dataBasis && (() => {
+                const basisMeta = getDataBasisMeta(activeZone.soilProfile.ph.dataBasis, t);
+                return (
+                  <span
+                    data-testid="context-rail-ph-basis"
+                    className={`h-[26px] px-2 rounded-[6px] text-[10px] font-semibold inline-flex items-center ${basisMeta.badgeClass}`}
+                  >
+                    {basisMeta.label}
+                  </span>
+                );
+              })()}
             </span>
           </div>
         )}

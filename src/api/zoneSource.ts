@@ -13,6 +13,7 @@ import {
   type DecimalId,
   type DecimalVersion,
   type IotLabMappingAdminItem,
+  type ParsedMqttSoilError,
   type ParsedZoneSourceError,
   type ZoneSourceFieldError,
   type ZoneSourceHistoryResponse,
@@ -21,6 +22,7 @@ import {
   type ZoneSourceReceipt,
   type ZoneSourceStatusResponse,
 } from '../types/zoneSource';
+import type { SensorProvisionRequestBody, SensorProvisionResponse } from '../types/sensor';
 import { isValidUuidV4 } from '../utils/zoneSourceValidation';
 
 export async function getZoneSourceStatus(
@@ -297,6 +299,14 @@ export function getZoneSourceErrorMessage(
       return t('Phiên bản đồng bộ của nguồn đã vượt ngưỡng cho phép.');
     case 'ZS_REQUEST_INVALID':
       return t('Dữ liệu yêu cầu chưa hợp lệ. Vui lòng kiểm tra các trường được đánh dấu.');
+    case 'MS_DISABLED':
+      return t('Tính năng hóa tính đất MQTT hiện đang tắt trên máy chủ.');
+    case 'MS_SCHEMA_NOT_READY':
+      return t('Cấu hình cơ sở dữ liệu hóa tính đất chưa sẵn sàng.');
+    case 'MS_UNIT_MISMATCH':
+      return t('Đơn vị cảm biến không khớp với đơn vị chuẩn yêu cầu.');
+    case 'MS_UNIT_HISTORY_UNVERIFIED':
+      return t('Lịch sử bản ghi trước đây chưa đồng nhất đơn vị chuẩn; không thể mở kênh hóa tính đất mới.');
     default:
       if (parsed.isForbidden) {
         return t('Bạn không có quyền thực hiện hoặc truy cập dữ liệu nguồn của khu vực này.');
@@ -305,6 +315,160 @@ export function getZoneSourceErrorMessage(
         return t('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
       }
       return parsed.message || t('Không thể kết nối máy chủ. Vui lòng thử lại.');
+  }
+}
+
+export async function provisionZoneSensor(
+  zoneCode: string,
+  sensorType: string,
+  body: SensorProvisionRequestBody,
+  signal?: AbortSignal
+): Promise<{ status: number; sensor: SensorProvisionResponse }> {
+  const payload: SensorProvisionRequestBody = {
+    unit: body.unit,
+    reason: body.reason,
+  };
+  const response = await client.put<SensorProvisionResponse>(
+    `/v2/admin/zones/${encodeURIComponent(zoneCode)}/sensors/${encodeURIComponent(sensorType)}`,
+    payload,
+    {
+      timeout: 20000,
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      signal,
+    }
+  );
+  const data = response.data;
+  assertSafeIntegerId(data.id, 'sensor.id');
+  return {
+    status: response.status,
+    sensor: data,
+  };
+}
+
+export function parseMqttSoilApiError(error: unknown): ParsedMqttSoilError {
+  if (error instanceof Error && error.message.startsWith('UNSAFE_NUMERIC_ID')) {
+    return {
+      status: 0,
+      isMqttSoilEnvelope: false,
+      code: 'UNSAFE_NUMERIC_ID',
+      message: 'Mã cảm biến trả về vượt giới hạn số nguyên an toàn JavaScript (53-bit).',
+      fieldErrors: [],
+      isNetworkOrTimeout: false,
+      isDisabled: false,
+      isSchemaNotReady: false,
+      isCatalogInvalid: false,
+      isConflict: false,
+      isNotFound: false,
+      isUnauthorized: false,
+      isForbidden: false,
+    };
+  }
+
+  if (isAxiosError(error)) {
+    const status = error.response?.status ?? 0;
+    const data = error.response?.data as
+      | {
+          error?: string;
+          code?: string;
+          fieldErrors?: Array<{ field?: string; message?: string }>;
+        }
+      | undefined;
+
+    const isMqttSoilEnvelope = data?.error === 'mqtt_soil_error';
+    const code = isMqttSoilEnvelope && typeof data?.code === 'string'
+      ? data.code
+      : typeof data?.code === 'string'
+      ? data.code
+      : typeof data?.error === 'string'
+      ? data.error
+      : status === 0
+      ? 'NETWORK_ERROR'
+      : `HTTP_${status}`;
+
+    const fieldErrors = Array.isArray(data?.fieldErrors)
+      ? data.fieldErrors
+          .filter(fe => fe && typeof fe.field === 'string')
+          .map(fe => ({
+            field: fe.field as string,
+            message: typeof fe.message === 'string' ? fe.message : 'INVALID',
+          }))
+      : [];
+
+    const isDisabled = code === 'MS_DISABLED';
+    const isSchemaNotReady = code === 'MS_SCHEMA_NOT_READY';
+    const isCatalogInvalid = code === 'MS_SENSOR_CATALOG_INVALID';
+    const isNetworkOrTimeout =
+      !error.response ||
+      error.code === 'ECONNABORTED' ||
+      error.code === 'ERR_NETWORK' ||
+      code === 'MS_STORE_UNAVAILABLE' ||
+      status === 502 ||
+      (status === 503 && !isDisabled && !isSchemaNotReady && !isCatalogInvalid) ||
+      status === 504;
+
+    return {
+      status,
+      isMqttSoilEnvelope,
+      code,
+      message: '',
+      fieldErrors,
+      isNetworkOrTimeout,
+      isDisabled,
+      isSchemaNotReady,
+      isCatalogInvalid,
+      isConflict: status === 409 || code === 'MS_UNIT_MISMATCH',
+      isNotFound: status === 404 || code === 'MS_ZONE_NOT_FOUND',
+      isUnauthorized: status === 401,
+      isForbidden: status === 403,
+    };
+  }
+
+  return {
+    status: 0,
+    isMqttSoilEnvelope: false,
+    code: 'UNKNOWN_ERROR',
+    message: '',
+    fieldErrors: [],
+    isNetworkOrTimeout: false,
+    isDisabled: false,
+    isSchemaNotReady: false,
+    isCatalogInvalid: false,
+    isConflict: false,
+    isNotFound: false,
+    isUnauthorized: false,
+    isForbidden: false,
+  };
+}
+
+export function getMqttSoilErrorMessage(
+  parsed: ParsedMqttSoilError,
+  t: (k: string) => string = k => k
+): string {
+  switch (parsed.code) {
+    case 'MS_DISABLED':
+      return t('Tính năng bổ sung cảm biến đang tắt.');
+    case 'MS_SCHEMA_NOT_READY':
+      return t('Cấu hình hệ thống chưa sẵn sàng. Chưa thể thêm hoặc gán nguồn hóa tính đất.');
+    case 'MS_SENSOR_CATALOG_INVALID':
+      return t('Danh mục cảm biến trên máy chủ đang không hợp lệ; không thể tự sửa.');
+    case 'MS_STORE_UNAVAILABLE':
+      return t('Dịch vụ cơ sở dữ liệu tạm gián đoạn (503). Vui lòng kiểm tra lại hoặc thử lại.');
+    case 'MS_ZONE_NOT_FOUND':
+      return t('Khu vực này không còn tồn tại hoặc bạn không còn quyền truy cập.');
+    case 'MS_UNIT_MISMATCH':
+      return t('Cảm biến cùng loại đã tồn tại nhưng có đơn vị khác đơn vị chuẩn yêu cầu.');
+    case 'MS_VALIDATION':
+      return t('Thông tin cảm biến chưa hợp lệ. Vui lòng kiểm tra các trường được đánh dấu.');
+    case 'UNSAFE_NUMERIC_ID':
+      return t('Mã cảm biến trả về vượt giới hạn an toàn JavaScript (53-bit).');
+    default:
+      if (parsed.isUnauthorized) {
+        return t('Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại.');
+      }
+      if (parsed.isForbidden) {
+        return t('Bạn không có quyền thực hiện thao tác này.');
+      }
+      return t('Chưa rõ kết quả tạo cảm biến. Vui lòng kiểm tra danh sách cảm biến trước khi thử lại.');
   }
 }
 
