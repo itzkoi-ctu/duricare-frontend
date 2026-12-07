@@ -8,6 +8,7 @@ import type {
   SoilProfile,
 } from '../types/overview';
 import type { SensorMetadata, SensorReading, SoilChemistryType } from '../types/sensor';
+import type { ZoneSourceAssignmentItem, ZoneSourceStatusResponse } from '../types/zoneSource';
 import {
   computeSoilStatsFromReadings,
   formatSoilDisplayUnit,
@@ -15,10 +16,10 @@ import {
 } from '../utils/dataBasisLabels';
 import { getReadingRange } from '../utils/readingRange';
 import {
-  formatProvenanceLabel,
   formatObservedCadence,
   formatMetricValue,
 } from '../utils/metricLabels';
+import { resolveMetricSourceLineage, resolveReadingSourceLineage } from '../utils/sourceLineage';
 
 type ChemistryKey = 'ph' | 'ec' | 'n' | 'p' | 'k';
 
@@ -33,6 +34,8 @@ interface SoilProfileCardProps {
   sensors?: SensorMetadata[];
   zoneReadingsByKey?: Partial<Record<ChemistryKey, SensorReading[]>>;
   statisticsByKey?: Partial<Record<ChemistryKey, SoilMetricStatistics>>;
+  sourceStatus?: ZoneSourceStatusResponse | null;
+  historicalAssignments?: ZoneSourceAssignmentItem[] | null;
   className?: string;
 }
 
@@ -80,6 +83,8 @@ export default function SoilProfileCard({
   sensors: propSensors,
   zoneReadingsByKey,
   statisticsByKey,
+  sourceStatus = null,
+  historicalAssignments = null,
   className = '',
 }: SoilProfileCardProps) {
   useLanguage();
@@ -404,7 +409,23 @@ export default function SoilProfileCard({
 
           // Case B: Sensor signal lost (NO_SIGNAL semantics)
           if (isNoSignal) {
-            const provLabel = formatProvenanceLabel(metric?.source);
+            const noSigLineage = resolveMetricSourceLineage(
+              {
+                sensorType: KEY_TO_SENSOR_TYPE[key],
+                legacySource: metric?.source,
+                recordedAt: metric?.recordedAt,
+                dataBasis: metric?.dataBasis,
+                streamId: metric?.sourceStreamId,
+                assignmentId: metric?.sourceAssignmentId,
+                publicProviderLabel: metric?.publicProviderLabel,
+                publicStreamLabel: metric?.publicStreamLabel,
+                timeBasis: metric?.timeBasis,
+                identityAssurance: metric?.identityAssurance,
+                sourceStatus,
+                historicalAssignments,
+              },
+              t
+            );
             return (
               <div
                 key={key}
@@ -420,8 +441,8 @@ export default function SoilProfileCard({
                   </div>
                   <div className="text-[22px] font-bold text-gray/60 tabular-nums my-0.5">--</div>
                 </div>
-                <div className="text-[10px] text-gray mt-1.5 pt-1.5 border-t border-border/60 truncate" title={`${provLabel} · ${t('Mất tín hiệu')}`}>
-                  {provLabel} · {t('Mất tín hiệu')}
+                <div className="text-[10px] text-gray mt-1.5 pt-1.5 border-t border-border/60 truncate" title={`${noSigLineage.primaryLabel} · ${t('Mất tín hiệu')}`}>
+                  {noSigLineage.primaryLabel} · {t('Mất tín hiệu')}
                 </div>
               </div>
             );
@@ -434,8 +455,24 @@ export default function SoilProfileCard({
           const numVal = typeof metric.value === 'number' ? metric.value : Number(metric.value);
           const displayVal = formatMetricValue(numVal, null, 'NORMAL');
           const timeText = formatRecordedTime(metric.recordedAt);
-          const provLabel = formatProvenanceLabel(metric.source);
-          const footerText = timeText ? `${provLabel} · ${timeText}` : provLabel;
+          const activeLineage = resolveMetricSourceLineage(
+            {
+              sensorType: KEY_TO_SENSOR_TYPE[key],
+              legacySource: metric.source,
+              recordedAt: metric.recordedAt,
+              dataBasis: metric.dataBasis,
+              streamId: metric.sourceStreamId,
+              assignmentId: metric.sourceAssignmentId,
+              publicProviderLabel: metric.publicProviderLabel,
+              publicStreamLabel: metric.publicStreamLabel,
+              timeBasis: metric.timeBasis,
+              identityAssurance: metric.identityAssurance,
+              sourceStatus,
+              historicalAssignments,
+            },
+            t
+          );
+          const footerText = timeText ? `${activeLineage.primaryLabel} · ${timeText}` : activeLineage.primaryLabel;
           const basisMeta = getDataBasisMeta(metric.dataBasis, t);
 
           return (
@@ -606,6 +643,13 @@ export default function SoilProfileCard({
                     {activeRows.map(row => {
                       const rowBasis = getDataBasisMeta(row.dataBasis, t);
                       const rowUnit = formatSoilDisplayUnit(row.observedUnit, t);
+                      const rowLineage = resolveReadingSourceLineage(
+                        KEY_TO_SENSOR_TYPE[selectedKey],
+                        row,
+                        sourceStatus,
+                        historicalAssignments,
+                        t
+                      );
                       return (
                         <tr key={`${row.id}-${row.recordAt}`} className="hover:bg-bg/40">
                           <td className="py-2.5 px-3 font-mono whitespace-nowrap">
@@ -627,7 +671,7 @@ export default function SoilProfileCard({
                           <td className="py-2.5 px-3">
                             <details className="text-[11px]">
                               <summary className="cursor-pointer text-[#1F5CA9] dark:text-[#60A5FA] font-semibold whitespace-nowrap">
-                                {t('Chi tiết')}
+                                {rowLineage.primaryLabel}
                               </summary>
                               <div className="mt-1 font-mono text-[10px] text-gray space-y-0.5 break-all">
                                 <div>sourceStreamId: {row.sourceStreamId ?? 'null'}</div>

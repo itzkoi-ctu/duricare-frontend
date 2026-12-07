@@ -1,21 +1,34 @@
 import { useLanguage } from '../i18n/useLanguage';
 import { getLocale, t } from '../i18n';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, Link, useLocation } from 'react-router-dom';
 import useZoneDetail from '../hooks/useZoneDetail';
 import useGrowthStage from '../hooks/useGrowthStage';
 import { useOverviewContext } from '../context/OverviewContext';
 import type { ReadingPeriod } from '../types/zoneDetail';
 import type { MetricData } from '../types/overview';
+import type { SensorReading, SensorType } from '../types/sensor';
 import { getReadingRange } from '../utils/readingRange';
 import {
   formatObservedCadence,
-  formatProvenanceLabel,
   formatTargetHint,
   formatMetricValue,
   formatTimeHHmm,
   formatNoSignalHint,
 } from '../utils/metricLabels';
+import { getDataBasisMeta, normalizeDataBasis } from '../utils/dataBasisLabels';
+import {
+  resolveOverviewTileRecord,
+  resolveReadingSourceLineage,
+  type ResolvedSourceLineage,
+  type WholeTileRecordResolution,
+} from '../utils/sourceLineage';
+import {
+  buildAgentPath,
+  buildAlertsPath,
+  buildZoneDetailPath,
+  parsePositiveFarmId,
+} from '../utils/zoneRoutes';
 import SensorChart from '../components/SensorChart';
 import CareLogTimeline from '../components/CareLogTimeline';
 import LoadingState from '../components/LoadingState';
@@ -39,21 +52,40 @@ export default function ZoneDetailPage() {
 
 function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
   useLanguage();
-  const { data, loading, error, from, to, setFrom, setTo, retry, applyGrowthStage } = useZoneDetail(zoneCode);
+  const location = useLocation();
+  const urlFarmId = parsePositiveFarmId(new URLSearchParams(location.search).get('farmId'));
+  const { data, loading, error, from, to, setFrom, setTo, retry, applyGrowthStage } =
+    useZoneDetail(zoneCode, urlFarmId);
   const overview = useOverviewContext();
   const growthStage = useGrowthStage(data.zone, async stage => {
     applyGrowthStage(stage);
     await overview.refresh();
     retry();
   });
-  const location = useLocation();
-  const farmId = new URLSearchParams(location.search).get('farmId');
   const saved = (location.state as { zoneSaved?: string } | null)?.zoneSaved;
   const [activeTab, setActiveTab] = useState<'CHARTS' | 'CARE_LOGS'>('CHARTS');
   const [period, setPeriod] = useState<ReadingPeriod>('LAST_24_HOURS');
-  const overviewZone = overview.data?.zones.find(zone => zone.code === zoneCode);
-  const metrics = overviewZone?.growthStage === data.zone?.growthStage ? overviewZone?.metrics : undefined;
+  const resolvedZoneFarmId = parsePositiveFarmId(data.zone?.farmId);
+  const selectFarm = overview.onSelectFarm;
+
+  // Sync URL farmId when navigated directly without ?farmId= so Overview loads the zone's actual farm.
+  useEffect(() => {
+    if (urlFarmId === null && resolvedZoneFarmId !== null && !data.farmMismatch) {
+      selectFarm(resolvedZoneFarmId);
+    }
+  }, [urlFarmId, resolvedZoneFarmId, data.farmMismatch, selectFarm]);
+
+  const overviewMatchesZone =
+    resolvedZoneFarmId === null ||
+    overview.selectedFarmId === null ||
+    overview.selectedFarmId === resolvedZoneFarmId;
+  const overviewZone = overviewMatchesZone
+    ? overview.data?.zones.find(zone => zone.code === zoneCode)
+    : undefined;
+  const metrics =
+    overviewZone?.growthStage === data.zone?.growthStage ? overviewZone?.metrics : undefined;
   const cadenceLabel = formatObservedCadence(overviewZone?.observedCadenceSeconds);
+  const effectiveFarmId = urlFarmId ?? resolvedZoneFarmId ?? overview.selectedFarmId;
 
   const selectPeriod = (selected: ReadingPeriod) => {
     const range = getReadingRange(selected);
@@ -83,26 +115,155 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
   };
 
   if (loading) return <LoadingState />;
+  if (data.farmMismatch) {
+    const mismatch = data.farmMismatch;
+    return (
+      <div className="bg-[#f8f9ff] dark:bg-bg -m-4 sm:-m-6 p-4 sm:p-6 min-h-full">
+        <div
+          data-testid="zone-farm-mismatch"
+          className="max-w-xl mx-auto mt-8 bg-surface border border-amber-300 dark:border-amber-800 rounded-2xl p-6 shadow-sm space-y-4"
+        >
+          <div className="flex items-start gap-3">
+            <span aria-hidden="true" className="material-symbols-outlined text-amber-600 dark:text-amber-400 text-2xl shrink-0">
+              warning
+            </span>
+            <div className="space-y-1">
+              <h1 className="text-base font-bold text-text">
+                {t('Khu vực không thuộc nông trại đang chọn')}
+              </h1>
+              <p className="text-sm text-gray">
+                {mismatch.actualFarmId != null
+                  ? t('Khu vực {0} thuộc nông trại #{1}, không thuộc nông trại #{2}.', [
+                      zoneCode,
+                      mismatch.actualFarmId,
+                      mismatch.requestedFarmId,
+                    ])
+                  : t('Khu vực {0} không khớp với nông trại #{1}.', [
+                      zoneCode,
+                      mismatch.requestedFarmId,
+                    ])}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            {mismatch.actualFarmId != null && (
+              <Link
+                data-testid="btn-open-actual-farm"
+                to={buildZoneDetailPath(zoneCode, mismatch.actualFarmId)}
+                className="min-h-[44px] px-4 rounded-lg bg-[#0072a8] hover:bg-[#005f8c] text-white text-sm font-semibold inline-flex items-center gap-2"
+              >
+                <span>{t('Mở khu vực ở nông trại #{0}', [mismatch.actualFarmId])}</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[16px]">arrow_forward</span>
+              </Link>
+            )}
+            <Link
+              to={`/?farmId=${mismatch.requestedFarmId}`}
+              className="min-h-[44px] px-4 rounded-lg border border-border bg-bg hover:bg-surface text-sm font-medium text-text inline-flex items-center gap-1.5"
+            >
+              <span>{t('Quay lại tổng quan')}</span>
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (error) return <ErrorState message={error} onRetry={retry} />;
   if (!data.zone) return <ErrorState message={t('Không tìm thấy vùng canh tác')} onRetry={retry} />;
   const { zone } = data;
 
-  // Check common provenance across available active metrics
-  const activeMetrics = [metrics?.soilMoisture, metrics?.temperature, metrics?.humidity].filter(Boolean);
-  const activeSources = activeMetrics.map(m => m?.source).filter(Boolean);
-  const allSameSource =
-    activeSources.length > 0 &&
-    activeMetrics.length === activeSources.length &&
-    activeSources.every(s => s === activeSources[0]);
-  const commonSourceLabel = allSameSource
-    ? formatProvenanceLabel(activeSources[0])
-    : activeSources.length > 0
-      ? t('Nguồn hỗn hợp')
-      : null;
+  const resolveTileMeta = (
+    sensorType: SensorType,
+    metric: MetricData | null | undefined,
+    latest: SensorReading | null | undefined
+  ): WholeTileRecordResolution & {
+    effectiveBasis: string | null;
+    basisMeta: ReturnType<typeof getDataBasisMeta>;
+  } => {
+    const resolved = resolveOverviewTileRecord(
+      sensorType,
+      metric,
+      latest,
+      data.sourceStatus,
+      data.historicalAssignments,
+      t
+    );
+    return {
+      ...resolved,
+      effectiveBasis: resolved.dataBasis,
+      basisMeta: getDataBasisMeta(resolved.dataBasis, t),
+    };
+  };
 
-  // Helper for per-tile footer (provenance + timestamp or no signal hint)
-  const getTileFooter = (m?: MetricData | null) => {
-    const prov = formatProvenanceLabel(m?.source);
+  const tempMeta = resolveTileMeta('TEMPERATURE', metrics?.temperature, data.latestReadings.temperature);
+  const humMeta = resolveTileMeta('HUMIDITY', metrics?.humidity, data.latestReadings.humidity);
+  const soilMeta = resolveTileMeta('SOIL_MOISTURE', metrics?.soilMoisture, data.latestReadings.soilMoisture);
+
+  const latestEntries = [
+    {
+      key: 'temperature' as const,
+      label: t('Nhiệt độ không khí'),
+      unit: '°C',
+      reading: data.latestReadings.temperature,
+      lineage: resolveReadingSourceLineage(
+        'TEMPERATURE',
+        data.latestReadings.temperature,
+        data.sourceStatus,
+        data.historicalAssignments,
+        t
+      ),
+    },
+    {
+      key: 'humidity' as const,
+      label: t('Độ ẩm không khí'),
+      unit: '%',
+      reading: data.latestReadings.humidity,
+      lineage: resolveReadingSourceLineage(
+        'HUMIDITY',
+        data.latestReadings.humidity,
+        data.sourceStatus,
+        data.historicalAssignments,
+        t
+      ),
+    },
+    {
+      key: 'soilMoisture' as const,
+      label: t('Độ ẩm đất'),
+      unit: '%',
+      reading: data.latestReadings.soilMoisture,
+      lineage: resolveReadingSourceLineage(
+        'SOIL_MOISTURE',
+        data.latestReadings.soilMoisture,
+        data.sourceStatus,
+        data.historicalAssignments,
+        t
+      ),
+    },
+  ].filter((entry): entry is typeof entry & { reading: SensorReading } => entry.reading != null);
+
+  const activeLineages = [soilMeta.lineage, tempMeta.lineage, humMeta.lineage].filter(
+    l => l.hasKnownSource
+  );
+  const commonSourceLabel =
+    activeLineages.length === 0
+      ? null
+      : activeLineages.every(l => l.primaryLabel === activeLineages[0].primaryLabel)
+      ? activeLineages[0].primaryLabel
+      : activeLineages.every(
+          l => l.providerLabel && l.providerLabel === activeLineages[0].providerLabel
+        )
+      ? activeLineages[0].providerLabel!
+      : t('Nguồn hỗn hợp');
+
+  const anyBasicSynthetic = [tempMeta, humMeta, soilMeta].some(
+    meta => meta.basisMeta.isSynthetic
+  );
+  const anyLatestDetail = latestEntries.length > 0 || [tempMeta, humMeta, soilMeta].some(
+    meta => meta.lineage.streamId !== null || meta.lineage.assignmentId !== null || meta.lineage.timeBasis !== null
+  );
+
+  // Helper for per-tile footer (verified lineage + timestamp or no signal hint)
+  const getTileFooter = (m?: MetricData | null, lineage?: ResolvedSourceLineage) => {
+    const prov = lineage?.primaryLabel ?? t('Chưa xác định nguồn');
     if (m?.status === 'NO_SIGNAL') {
       return `${prov} · ${formatNoSignalHint(m?.recordedAt ?? null)}`;
     }
@@ -129,7 +290,7 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
           <div>
             <Link
               id="breadcrumb-back-overview"
-              to={farmId ? `/?farmId=${encodeURIComponent(farmId)}` : '/'}
+              to={effectiveFarmId ? `/?farmId=${effectiveFarmId}` : '/'}
               className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#0072a8] dark:text-[#60A5FA] hover:underline min-h-11"
             >
               <span aria-hidden="true" className="material-symbols-outlined text-[18px]">arrow_back</span>
@@ -169,7 +330,11 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
               {/* Alerts badge */}
               {data.alertCount > 0 && (
                 <Link
-                  to={`/alerts?zoneCode=${encodeURIComponent(zone.code)}${farmId ? `&farmId=${encodeURIComponent(farmId)}` : ''}`}
+                  to={buildAlertsPath({
+                    zoneCode: zone.code,
+                    farmId: effectiveFarmId,
+                    zoneParamKey: 'zoneCode',
+                  })}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#fef3c7] dark:bg-amber-950/40 text-[#b45309] dark:text-amber-400 text-[13px] font-semibold border border-[#fde68a] dark:border-amber-800/40 hover:opacity-90 transition-opacity"
                 >
                   <span aria-hidden="true" className="material-symbols-outlined text-[16px]">warning</span>
@@ -182,7 +347,7 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
             <div className="w-full sm:w-auto">
               <Link
                 id="btn-agent-zone"
-                to={`/agent?zoneCode=${encodeURIComponent(zone.code)}${farmId ? `&farmId=${encodeURIComponent(farmId)}` : ''}`}
+                to={buildAgentPath({ zoneCode: zone.code, farmId: effectiveFarmId })}
                 className="w-full sm:w-auto h-[44px] px-4 rounded-lg bg-[#0072a8] hover:bg-[#005f8c] text-white text-[14px] font-medium flex items-center justify-center gap-2 shadow-xs transition-colors"
               >
                 <ChatbotAvatar size="xs" decorative />
@@ -194,89 +359,221 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
 
         {/* 2. SỐ ĐO HIỆN TẠI (CURRENT MEASUREMENTS SUMMARY - 3 COLUMNS) */}
         <section className="bg-surface rounded-xl border border-border p-5 shadow-sm space-y-4">
+          {anyBasicSynthetic && (
+            <div
+              data-testid="basic-metrics-synthetic-banner"
+              className="p-2.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2"
+            >
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px] shrink-0">
+                science
+              </span>
+              <span>
+                {t('Số đo hiện tại đang chứa dữ liệu mô phỏng / kiểm thử (SYNTHETIC_TEST).')}
+              </span>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between pb-3 border-b border-border/80 gap-2">
             <h2 className="text-[15px] font-bold text-text tracking-tight">{t('Số đo hiện tại')}</h2>
             {commonSourceLabel && (
-              <div className="flex items-center gap-3 text-[12px] text-gray">
+              <div className="flex flex-wrap items-center gap-2 text-[12px] text-gray">
                 <span>
                   {t('Nguồn:')} <strong className="font-medium text-text">{commonSourceLabel}</strong>
                 </span>
+                {tempMeta.lineage.assuranceHint && (
+                  <span className="px-2 py-0.5 rounded bg-bg border border-border/70 text-[11px] text-gray">
+                    {tempMeta.lineage.assuranceHint}
+                  </span>
+                )}
               </div>
             )}
           </div>
 
           <div className="grid grid-cols-3 gap-2 sm:gap-4">
             {/* Col 1: Nhiệt độ không khí */}
-            <div className="p-2.5 sm:p-4 rounded-lg bg-[#f8fafc] dark:bg-bg/60 border border-[#f1f5f9] dark:border-border/60 flex flex-col justify-between">
+            <div
+              data-testid="overview-tile-temperature"
+              className="p-2.5 sm:p-4 rounded-lg bg-[#f8fafc] dark:bg-bg/60 border border-[#f1f5f9] dark:border-border/60 flex flex-col justify-between min-w-0"
+            >
               <div>
-                <div className="text-[11px] sm:text-[13px] text-gray font-medium mb-1 truncate">{t('Nhiệt độ không khí')}</div>
+                <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                  <span className="text-[11px] sm:text-[13px] text-gray font-medium truncate">{t('Nhiệt độ không khí')}</span>
+                  {normalizeDataBasis(tempMeta.effectiveBasis) !== 'UNSPECIFIED' && (
+                    <span
+                      data-testid="metric-basis-temperature"
+                      className={`${tempMeta.basisMeta.badgeClass} text-[9px] sm:text-[10px] h-auto min-h-[20px] sm:h-[22px] py-0.5 px-1.5 whitespace-normal leading-tight`}
+                    >
+                      {tempMeta.basisMeta.label}
+                    </span>
+                  )}
+                </div>
                 <div className="text-[18px] sm:text-[28px] font-bold text-text tracking-tight tabular-nums">
                   {formatMetricValue(metrics?.temperature?.value ?? null, '°C', metrics?.temperature?.status || 'NORMAL')}
                 </div>
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="text-[10px] sm:text-[12px] text-gray mt-1 truncate">
                   {formatTargetHint(metrics?.temperature?.targetMin ?? null, metrics?.temperature?.targetMax ?? null, '°C') || t('Chưa cấu hình khoảng mục tiêu')}
                 </div>
-                <div className="text-[9px] sm:text-[11px] text-gray mt-1.5 sm:mt-2 pt-1.5 sm:pt-2 border-t border-border/60 truncate" title={getTileFooter(metrics?.temperature)}>
-                  {getTileFooter(metrics?.temperature)}
+                <div className="text-[9px] sm:text-[11px] text-gray mt-1.5 sm:mt-2 pt-1.5 sm:pt-2 border-t border-border/60 truncate" title={getTileFooter(metrics?.temperature, tempMeta.lineage)}>
+                  {getTileFooter(metrics?.temperature, tempMeta.lineage)}
                 </div>
               </div>
             </div>
 
             {/* Col 2: Độ ẩm không khí */}
-            <div className="p-2.5 sm:p-4 rounded-lg bg-[#f8fafc] dark:bg-bg/60 border border-[#f1f5f9] dark:border-border/60 flex flex-col justify-between">
+            <div
+              data-testid="overview-tile-humidity"
+              className="p-2.5 sm:p-4 rounded-lg bg-[#f8fafc] dark:bg-bg/60 border border-[#f1f5f9] dark:border-border/60 flex flex-col justify-between min-w-0"
+            >
               <div>
-                <div className="text-[11px] sm:text-[13px] text-gray font-medium mb-1 truncate">{t('Độ ẩm không khí')}</div>
+                <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                  <span className="text-[11px] sm:text-[13px] text-gray font-medium truncate">{t('Độ ẩm không khí')}</span>
+                  {normalizeDataBasis(humMeta.effectiveBasis) !== 'UNSPECIFIED' && (
+                    <span
+                      data-testid="metric-basis-humidity"
+                      className={`${humMeta.basisMeta.badgeClass} text-[9px] sm:text-[10px] h-auto min-h-[20px] sm:h-[22px] py-0.5 px-1.5 whitespace-normal leading-tight`}
+                    >
+                      {humMeta.basisMeta.label}
+                    </span>
+                  )}
+                </div>
                 <div className="text-[18px] sm:text-[28px] font-bold text-text tracking-tight tabular-nums">
                   {formatMetricValue(metrics?.humidity?.value ?? null, '%', metrics?.humidity?.status || 'NORMAL')}
                 </div>
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="text-[10px] sm:text-[12px] text-gray mt-1 truncate">
                   {formatTargetHint(metrics?.humidity?.targetMin ?? null, metrics?.humidity?.targetMax ?? null, '%') || t('Chưa cấu hình khoảng mục tiêu')}
                 </div>
-                <div className="text-[9px] sm:text-[11px] text-gray mt-1.5 sm:mt-2 pt-1.5 sm:pt-2 border-t border-border/60 truncate" title={getTileFooter(metrics?.humidity)}>
-                  {getTileFooter(metrics?.humidity)}
+                <div className="text-[9px] sm:text-[11px] text-gray mt-1.5 sm:mt-2 pt-1.5 sm:pt-2 border-t border-border/60 truncate" title={getTileFooter(metrics?.humidity, humMeta.lineage)}>
+                  {getTileFooter(metrics?.humidity, humMeta.lineage)}
                 </div>
               </div>
             </div>
 
             {/* Col 3: Độ ẩm đất (with Warning or Normal styling) */}
             <div
-              className={`p-2.5 sm:p-4 rounded-lg flex flex-col justify-between ${
+              data-testid="overview-tile-soilMoisture"
+              className={`p-2.5 sm:p-4 rounded-lg flex flex-col justify-between min-w-0 ${
                 isSoilAbnormal
                   ? 'bg-[#fffbeb] dark:bg-amber-950/20 border border-[#fde68a] dark:border-amber-800/40'
                   : 'bg-[#f8fafc] dark:bg-bg/60 border border-[#f1f5f9] dark:border-border/60'
               }`}
             >
               <div>
-                <div className="flex items-center justify-between gap-1 mb-1">
+                <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                   <span className={`text-[11px] sm:text-[13px] font-medium truncate ${isSoilAbnormal ? 'text-[#92400e] dark:text-amber-300' : 'text-gray'}`}>
                     {t('Độ ẩm đất')}
                   </span>
-                  {isSoilAbnormal && (
-                    <span className="text-[9px] sm:text-[11px] font-semibold px-1.5 sm:px-2 py-0.5 rounded bg-[#fef3c7] dark:bg-amber-900/40 text-[#b45309] dark:text-amber-400 border border-[#fcd34d] dark:border-amber-800/60 shrink-0">
-                      {metrics?.soilMoisture?.status === 'HIGH' ? t('Cao hơn ngưỡng') : t('Thấp hơn ngưỡng')}
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {normalizeDataBasis(soilMeta.effectiveBasis) !== 'UNSPECIFIED' && (
+                      <span
+                        data-testid="metric-basis-soilMoisture"
+                        className={`${soilMeta.basisMeta.badgeClass} text-[9px] sm:text-[10px] h-auto min-h-[20px] sm:h-[22px] py-0.5 px-1.5 whitespace-normal leading-tight`}
+                      >
+                        {soilMeta.basisMeta.label}
+                      </span>
+                    )}
+                    {isSoilAbnormal && (
+                      <span className="text-[9px] sm:text-[11px] font-semibold px-1.5 sm:px-2 py-0.5 rounded bg-[#fef3c7] dark:bg-amber-900/40 text-[#b45309] dark:text-amber-400 border border-[#fcd34d] dark:border-amber-800/60 shrink-0">
+                        {metrics?.soilMoisture?.status === 'HIGH' ? t('Cao hơn ngưỡng') : t('Thấp hơn ngưỡng')}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className={`text-[18px] sm:text-[28px] font-bold tracking-tight tabular-nums ${isSoilAbnormal ? 'text-[#b45309] dark:text-amber-400' : 'text-text'}`}>
                   {formatMetricValue(metrics?.soilMoisture?.value ?? null, '%', metrics?.soilMoisture?.status || 'NORMAL')}
                 </div>
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className={`text-[10px] sm:text-[12px] mt-1 truncate ${isSoilAbnormal ? 'text-[#92400e] dark:text-amber-300' : 'text-gray'}`}>
                   {metrics?.soilMoisture?.targetMin != null && metrics?.soilMoisture?.targetMax != null
                     ? <>{t('Mục tiêu:')} <strong className="font-semibold">{metrics.soilMoisture.targetMin}–{metrics.soilMoisture.targetMax}%</strong></>
                     : t('Chưa cấu hình khoảng mục tiêu')}
                 </div>
-                <div className="text-[9px] sm:text-[11px] text-gray mt-1.5 sm:mt-2 pt-1.5 sm:pt-2 border-t border-border/60 truncate" title={getTileFooter(metrics?.soilMoisture)}>
-                  {getTileFooter(metrics?.soilMoisture)}
+                <div className="text-[9px] sm:text-[11px] text-gray mt-1.5 sm:mt-2 pt-1.5 sm:pt-2 border-t border-border/60 truncate" title={getTileFooter(metrics?.soilMoisture, soilMeta.lineage)}>
+                  {getTileFooter(metrics?.soilMoisture, soilMeta.lineage)}
                 </div>
               </div>
             </div>
           </div>
+
+          {anyLatestDetail && (
+            <div className="space-y-2.5">
+              {latestEntries.length > 0 && (
+                <div
+                  data-testid="latest-readings-strip"
+                  className="rounded-lg border border-border/70 bg-bg/40 p-3 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-text">
+                      {t('Bản ghi cảm biến mới nhất (/latest)')}
+                    </span>
+                    <span className="text-[11px] text-gray">
+                      {t('Hiển thị nguyên bản từng bản ghi đọc từ cảm biến, tách biệt với bản tóm tắt /overview')}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {latestEntries.map(entry => {
+                      const entryBasis = getDataBasisMeta(entry.reading.dataBasis, t);
+                      const entryTime = formatTimeHHmm(entry.reading.recordAt);
+                      return (
+                        <div
+                          key={entry.key}
+                          data-testid={`latest-reading-card-${entry.key}`}
+                          className="p-2.5 rounded border border-border/60 bg-surface text-xs space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="font-semibold text-text">{entry.label}</span>
+                            <span className={`${entryBasis.badgeClass} text-[10px] h-[22px] px-1.5`}>
+                              {entryBasis.label}
+                            </span>
+                          </div>
+                          <div className="text-sm font-bold tabular-nums text-text">
+                            {formatMetricValue(entry.reading.value, entry.reading.observedUnit ?? entry.unit, 'NORMAL')}
+                            {entryTime && (
+                              <span className="ml-1.5 text-[11px] font-normal text-gray">
+                                · {entryTime}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-gray truncate" title={entry.lineage.primaryLabel}>
+                            {t('Nguồn:')} <span className="font-medium text-text">{entry.lineage.primaryLabel}</span>
+                          </div>
+                          {entry.lineage.assuranceHint && (
+                            <div className="text-[10px] text-gray">
+                              {entry.lineage.assuranceHint}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <details
+                data-testid="basic-metrics-source-details"
+                className="rounded-lg border border-border/70 bg-bg/40 px-3 py-2 text-xs"
+              >
+                <summary className="cursor-pointer font-semibold text-[#1F5CA9] dark:text-[#60A5FA] select-none">
+                  {t('Chi tiết nguồn & định danh kỹ thuật')}
+                </summary>
+                <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-[11px] text-gray break-all">
+                  {latestEntries.map(entry => (
+                    <div key={entry.key} className="p-2 rounded border border-border/50 bg-surface">
+                      <div className="font-sans font-semibold text-text mb-1">{entry.label}</div>
+                      <div>readingId: {entry.reading.id ?? 'null'}</div>
+                      <div>stream: {entry.lineage.streamId ?? 'null'} · assign: {entry.lineage.assignmentId ?? 'null'}</div>
+                      <div>timeBasis: {entry.lineage.timeBasis ?? 'null'}</div>
+                      <div>identity: {entry.lineage.identityAssurance ?? 'null'}</div>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            </div>
+          )}
         </section>
 
       {/* 3. SOIL RAW CHEMISTRY COMPACT PANEL (S1 Trắc diện hóa tính đất) */}
@@ -287,6 +584,8 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
         loading={overview.loading && !overview.data}
         error={overview.error}
         lastUpdatedAt={overview.data?.generatedAt ?? null}
+        sourceStatus={data.sourceStatus}
+        historicalAssignments={data.historicalAssignments}
         onRetry={() => void overview.refresh()}
       />
 
@@ -369,6 +668,9 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
                 color="#b45309"
                 chart={data.soilMoisture}
                 metric={metrics?.soilMoisture}
+                sensorType="SOIL_MOISTURE"
+                sourceStatus={data.sourceStatus}
+                historicalAssignments={data.historicalAssignments}
                 onRetry={retry}
                 isMain={true}
               />
@@ -381,6 +683,9 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
                   color="#1F5CA9"
                   chart={data.temperature}
                   metric={metrics?.temperature}
+                  sensorType="TEMPERATURE"
+                  sourceStatus={data.sourceStatus}
+                  historicalAssignments={data.historicalAssignments}
                   onRetry={retry}
                   isMain={false}
                 />
@@ -390,6 +695,9 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
                   color="#0072A8"
                   chart={data.humidity}
                   metric={metrics?.humidity}
+                  sensorType="HUMIDITY"
+                  sourceStatus={data.sourceStatus}
+                  historicalAssignments={data.historicalAssignments}
                   onRetry={retry}
                   isMain={false}
                 />

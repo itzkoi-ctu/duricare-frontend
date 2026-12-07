@@ -3,8 +3,9 @@ import { getOverview } from '../api/overview';
 import { getFarms } from '../api/farms';
 import type { OverviewResponse } from '../types/overview';
 import type { Farm } from '../types/farm';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { useAuth } from './useAuth';
+import { parsePositiveFarmId } from '../utils/zoneRoutes';
 
 export interface UseOverviewReturn {
   data: OverviewResponse | null;
@@ -21,9 +22,11 @@ export interface UseOverviewReturn {
 
 export default function useOverview(): UseOverviewReturn {
   const { user } = useAuth();
+  const { pathname } = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const requestedFarmId = Number(searchParams.get('farmId'));
-  const farmId = user?.role === 'ADMIN' && Number.isSafeInteger(requestedFarmId) && requestedFarmId > 0 ? requestedFarmId : undefined;
+  const requestedFarmId = parsePositiveFarmId(searchParams.get('farmId'));
+  const farmId = user?.role === 'ADMIN' && requestedFarmId !== null ? requestedFarmId : undefined;
+  const isZoneDetailRoute = pathname.startsWith('/zones/');
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [farms, setFarms] = useState<Farm[]>([]);
   const [noFarmsAvailable, setNoFarmsAvailable] = useState(false);
@@ -33,16 +36,25 @@ export default function useOverview(): UseOverviewReturn {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
   const dataRef = useRef<OverviewResponse | null>(null);
+  const searchParamsRef = useRef(searchParams);
+  const lastFarmKeyRef = useRef<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
 
+  useEffect(() => {
+    searchParamsRef.current = searchParams;
+  }, [searchParams]);
+
   // Load farms list for ADMIN
   useEffect(() => {
     if (user?.role !== 'ADMIN') return;
     let active = true;
-    getFarms()
+    const controller = new AbortController();
+    getFarms(controller.signal)
       .then((list) => {
         if (!active) return;
         setFarms(list);
@@ -57,24 +69,46 @@ export default function useOverview(): UseOverviewReturn {
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [user?.role]);
 
   const onSelectFarm = useCallback((selectedId: number) => {
-    const next = new URLSearchParams(searchParams);
-    next.set('farmId', String(selectedId));
+    const valid = parsePositiveFarmId(selectedId);
+    if (valid === null) return;
+    const next = new URLSearchParams(searchParamsRef.current);
+    if (next.get('farmId') === String(valid)) return;
+    next.set('farmId', String(valid));
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [setSearchParams]);
 
   const loadData = useCallback(async (isRefetch = false) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const reqSeq = ++requestSeqRef.current;
+
     let targetFarmId = farmId;
 
+    // On `/zones/:zoneCode` without explicit `?farmId=`, let ZoneDetailPage resolve the zone's actual
+    // farmId first so we do not prematurely pick `farms[0].id` (wrong farm fallback).
     if (user?.role === 'ADMIN' && targetFarmId === undefined) {
+      if (isZoneDetailRoute) {
+        dataRef.current = null;
+        setData(null);
+        setError(null);
+        setLoading(true);
+        setRefreshing(false);
+        return;
+      }
+
       try {
-        const farmList = await getFarms();
+        const farmList = await getFarms(controller.signal);
+        if (controller.signal.aborted || reqSeq !== requestSeqRef.current) return;
         setFarms(farmList);
         if (farmList.length === 0) {
           setNoFarmsAvailable(true);
+          dataRef.current = null;
           setData(null);
           setError(null);
           setLoading(false);
@@ -83,10 +117,11 @@ export default function useOverview(): UseOverviewReturn {
         }
         setNoFarmsAvailable(false);
         targetFarmId = farmList[0].id;
-        const next = new URLSearchParams(searchParams);
+        const next = new URLSearchParams(searchParamsRef.current);
         next.set('farmId', String(targetFarmId));
         setSearchParams(next, { replace: true });
       } catch (err: unknown) {
+        if (controller.signal.aborted || reqSeq !== requestSeqRef.current) return;
         const message = err instanceof Error ? err.message : "Không thể tải danh sách nông trại.";
         setError(message);
         setLoading(false);
@@ -95,7 +130,17 @@ export default function useOverview(): UseOverviewReturn {
       }
     }
 
-    if (isRefetch && dataRef.current) {
+    const nextFarmKey = `${user?.role ?? 'ANON'}:${targetFarmId ?? 'SCOPED'}`;
+    const isFarmSwitch = lastFarmKeyRef.current !== null && lastFarmKeyRef.current !== nextFarmKey;
+    lastFarmKeyRef.current = nextFarmKey;
+
+    if (isFarmSwitch) {
+      dataRef.current = null;
+      setData(null);
+      setError(null);
+    }
+
+    if (isRefetch && !isFarmSwitch && dataRef.current) {
       setRefreshing(true);
     } else {
       setLoading(true);
@@ -106,6 +151,7 @@ export default function useOverview(): UseOverviewReturn {
       const search = new URLSearchParams(window.location.search);
       if (search.get('fixture') === 'true' || search.get('mock') === 'true') {
         const { mockOverviewData } = await import('../fixtures/overviewFixture');
+        if (controller.signal.aborted || reqSeq !== requestSeqRef.current) return;
         setData(mockOverviewData);
         setLastUpdated(new Date());
         setError(null);
@@ -116,17 +162,21 @@ export default function useOverview(): UseOverviewReturn {
     }
 
     try {
-      const response = await getOverview(targetFarmId);
+      const response = await getOverview(targetFarmId, controller.signal);
+      if (controller.signal.aborted || reqSeq !== requestSeqRef.current) return;
       setData(response);
       setLastUpdated(new Date());
       setError(null);
     } catch (err: unknown) {
+      if (controller.signal.aborted || reqSeq !== requestSeqRef.current) return;
+
       // If dev mode and backend is not running, fallback to fixture unless explicitly disabled
       if (import.meta.env.DEV && !dataRef.current) {
         const search = new URLSearchParams(window.location.search);
         if (search.get('nofixture') !== 'true') {
           try {
             const { mockOverviewData } = await import('../fixtures/overviewFixture');
+            if (controller.signal.aborted || reqSeq !== requestSeqRef.current) return;
             setData(mockOverviewData);
             setLastUpdated(new Date());
             setError(null);
@@ -145,20 +195,25 @@ export default function useOverview(): UseOverviewReturn {
         setError(message);
       }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!controller.signal.aborted && reqSeq === requestSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [farmId, searchParams, setSearchParams, user?.role]);
+  }, [farmId, isZoneDetailRoute, setSearchParams, user?.role]);
 
   useEffect(() => {
-    loadData(false);
+    void loadData(false);
 
     // Auto-refetch every 60 seconds
     const interval = setInterval(() => {
-      loadData(true);
+      void loadData(true);
     }, 60000);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      abortControllerRef.current?.abort();
+    };
   }, [loadData]);
 
   const refresh = useCallback(async () => {
@@ -173,7 +228,7 @@ export default function useOverview(): UseOverviewReturn {
     lastUpdated,
     refresh,
     farms,
-    selectedFarmId: farmId ?? (farms.length > 0 ? farms[0].id : null),
+    selectedFarmId: farmId ?? (isZoneDetailRoute ? null : farms.length > 0 ? farms[0].id : null),
     onSelectFarm,
     noFarmsAvailable,
   };
