@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useLanguage } from '../i18n/useLanguage';
 import { t, getLocale } from '../i18n';
 import useCareLogs from '../hooks/useCareLogs';
@@ -10,9 +11,10 @@ import CareLogForm from './CareLogForm';
 
 interface ExtendedCareLogTimelineProps extends CareLogTimelineProps {
   zoneName?: string;
+  farmId?: number | null;
 }
 
-export default function CareLogTimeline({ zoneCode, zoneId, zoneName }: ExtendedCareLogTimelineProps) {
+export default function CareLogTimeline({ zoneCode, zoneId, zoneName, farmId }: ExtendedCareLogTimelineProps) {
   useLanguage();
   const { user } = useAuth();
   const { logs, loading, error, retry, create, isSaving, saveError, clearSaveError } = useCareLogs(zoneCode);
@@ -97,6 +99,11 @@ export default function CareLogTimeline({ zoneCode, zoneId, zoneName }: Extended
                         <span className="px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-[#eff4ff] dark:bg-[#1F5CA9]/15 text-[#1F5CA9] dark:text-[#60A5FA] border border-[#bfdbfe] dark:border-[#1F5CA9]/30">
                           {t(action.label)}
                         </span>
+                        {(log.actionType === 'CARE_PLAN' || log.actionType === 'CARE_PLAN_CORRECTION') && (
+                          <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-status-info-bg text-status-info border border-status-info-border">
+                            {t('Từ Lịch chăm sóc (chỉ cải chính tại Lịch)')}
+                          </span>
+                        )}
                         <span className="text-gray text-xs">•</span>
                         {log.performedAt && (
                           <time dateTime={log.performedAt} className="text-xs font-medium text-text tabular-nums">
@@ -104,6 +111,14 @@ export default function CareLogTimeline({ zoneCode, zoneId, zoneName }: Extended
                           </time>
                         )}
                       </div>
+                      {(log.actionType === 'CARE_PLAN' || log.actionType === 'CARE_PLAN_CORRECTION') && (
+                        <Link
+                          to={`/care?zoneId=${encodeURIComponent(String(zoneId))}${farmId ? `&farmId=${encodeURIComponent(String(farmId))}` : ''}`}
+                          className="text-xs font-semibold text-brand-primary hover:underline"
+                        >
+                          {t('Mở Lịch chăm sóc')}
+                        </Link>
+                      )}
                     </div>
 
                     <p className="text-sm text-text leading-relaxed whitespace-pre-wrap break-words">

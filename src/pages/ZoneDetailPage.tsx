@@ -178,8 +178,16 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
               )}
             </div>
 
-            {/* Right Action CTA Button: "Hỏi trợ lý về khu vực này" (Full-width on mobile) */}
-            <div className="w-full sm:w-auto">
+            {/* Right Action CTA Buttons */}
+            <div className="w-full sm:w-auto flex flex-wrap items-center gap-2.5">
+              <Link
+                id="btn-care-zone"
+                to={`/care?zoneId=${encodeURIComponent(String(zone.id))}${farmId ? `&farmId=${encodeURIComponent(farmId)}` : zone.farmId ? `&farmId=${encodeURIComponent(String(zone.farmId))}` : ''}`}
+                className="w-full sm:w-auto h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-text text-[14px] font-medium flex items-center justify-center gap-2 shadow-2xs transition-colors"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-brand-primary">calendar_month</span>
+                <span>{t('Lịch chăm sóc')}</span>
+              </Link>
               <Link
                 id="btn-agent-zone"
                 to={`/agent?zoneCode=${encodeURIComponent(zone.code)}${farmId ? `&farmId=${encodeURIComponent(farmId)}` : ''}`}
@@ -396,7 +404,7 @@ function ZoneDetailContent({ zoneCode }: { zoneCode: string }) {
               </div>
             </div>
           ) : (
-            <CareLogTimeline zoneCode={zoneCode} zoneId={zone.id} zoneName={zone.name ?? undefined} />
+            <CareLogTimeline zoneCode={zoneCode} zoneId={zone.id} zoneName={zone.name ?? undefined} farmId={zone.farmId} />
           )}
         </section>
       </div>
