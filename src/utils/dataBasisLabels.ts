@@ -129,3 +129,89 @@ export function computeSoilStatsFromReadings(
     unitAssurance: allUniform ? 'VERIFIED_UNIFORM' : 'UNVERIFIED',
   };
 }
+
+export interface ChartBasisSummary {
+  kind: 'EMPTY' | 'SYNTHETIC_ONLY' | 'UNVERIFIED_ONLY' | 'UNSPECIFIED_ONLY' | 'MIXED_WITH_SYNTHETIC' | 'MIXED';
+  hasSynthetic: boolean;
+  bases: NormalizedDataBasis[];
+  label: string;
+  badgeClass: string;
+}
+
+/**
+ * Summarizes dataBasis values across a chart's points without masking synthetic points in mixed ranges.
+ */
+export function summarizeChartDataBases(
+  points: ReadonlyArray<{ dataBasis?: DataBasis | string | null }>,
+  fallbackBasis?: DataBasis | string | null,
+  t: (k: string) => string = k => k
+): ChartBasisSummary {
+  if (points.length === 0) {
+    if (fallbackBasis) {
+      const meta = getDataBasisMeta(fallbackBasis, t);
+      return {
+        kind:
+          meta.normalized === 'SYNTHETIC_TEST'
+            ? 'SYNTHETIC_ONLY'
+            : meta.normalized === 'UNVERIFIED_TELEMETRY'
+            ? 'UNVERIFIED_ONLY'
+            : 'UNSPECIFIED_ONLY',
+        hasSynthetic: meta.isSynthetic,
+        bases: [meta.normalized],
+        label: meta.label,
+        badgeClass: meta.badgeClass,
+      };
+    }
+    return {
+      kind: 'EMPTY',
+      hasSynthetic: false,
+      bases: [],
+      label: '',
+      badgeClass: '',
+    };
+  }
+
+  const seen = new Set<NormalizedDataBasis>();
+  for (const pt of points) {
+    seen.add(normalizeDataBasis(pt.dataBasis));
+  }
+  const bases = Array.from(seen);
+  const hasSynthetic = seen.has('SYNTHETIC_TEST');
+
+  if (bases.length === 1) {
+    const only = bases[0];
+    const meta = getDataBasisMeta(only, t);
+    return {
+      kind:
+        only === 'SYNTHETIC_TEST'
+          ? 'SYNTHETIC_ONLY'
+          : only === 'UNVERIFIED_TELEMETRY'
+          ? 'UNVERIFIED_ONLY'
+          : 'UNSPECIFIED_ONLY',
+      hasSynthetic,
+      bases,
+      label: meta.label,
+      badgeClass: meta.badgeClass,
+    };
+  }
+
+  if (hasSynthetic) {
+    return {
+      kind: 'MIXED_WITH_SYNTHETIC',
+      hasSynthetic: true,
+      bases,
+      label: t('Có dữ liệu mô phỏng / kiểm thử (hỗn hợp)'),
+      badgeClass:
+        'h-[26px] px-2 rounded-[6px] border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 text-xs font-medium inline-flex items-center whitespace-nowrap',
+    };
+  }
+
+  return {
+    kind: 'MIXED',
+    hasSynthetic: false,
+    bases,
+    label: t('Nguồn cơ sở hỗn hợp'),
+    badgeClass:
+      'h-[26px] px-2 rounded-[6px] border border-[#E2E8F0] dark:border-[#334155] bg-slate-100 dark:bg-slate-800 text-[#475569] dark:text-[#CBD5E1] text-xs font-medium inline-flex items-center whitespace-nowrap',
+  };
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { t, getLocale } from '../../i18n';
 import type {
   CareApiErrorInfo,
@@ -83,9 +83,10 @@ export function CareCycleReconciliation({
     }))
   );
   const [formError, setFormError] = useState<string | null>(null);
+  const hasLocalEditsRef = useRef(false);
 
   useEffect(() => {
-    if (cycle && !initialKnownZero) {
+    if (cycle && !initialKnownZero && !hasLocalEditsRef.current) {
       setStartDate(cycle.start_date);
       const hasExisting = (cycle.document?.baselineApplications?.length ?? 0) > 0;
       setKnownNoApplications(!hasExisting);
@@ -99,6 +100,7 @@ export function CareCycleReconciliation({
     cycle?.state === 'NEEDS_RECONCILIATION';
 
   const addApplicationRow = () => {
+    hasLocalEditsRef.current = true;
     setKnownNoApplications(false);
     setApplications((prev) => [
       ...prev,
@@ -221,7 +223,7 @@ export function CareCycleReconciliation({
       }
     }
 
-    await onReconcile(
+    const res = await onReconcile(
       {
         expectedCycleVersion: cycle?.version ?? '0',
         profileRevisionId: profile.id,
@@ -233,6 +235,9 @@ export function CareCycleReconciliation({
       },
       t('Đối soát chu kỳ khu vực {0}', [zoneCode])
     );
+    if (res.ok) {
+      hasLocalEditsRef.current = false;
+    }
   };
 
   return (
@@ -293,7 +298,10 @@ export function CareCycleReconciliation({
               <input
                 type="date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => {
+                  hasLocalEditsRef.current = true;
+                  setStartDate(e.target.value);
+                }}
                 disabled={Boolean(cycle)}
                 className="w-full min-h-[44px] h-11 px-3.5 rounded-lg border border-border bg-surface text-[16px] sm:text-sm text-text disabled:bg-bg disabled:text-text-muted"
               />
@@ -312,6 +320,7 @@ export function CareCycleReconciliation({
               type="checkbox"
               checked={knownNoApplications}
               onChange={(e) => {
+                hasLocalEditsRef.current = true;
                 setKnownNoApplications(e.target.checked);
                 if (e.target.checked) setApplications([]);
               }}

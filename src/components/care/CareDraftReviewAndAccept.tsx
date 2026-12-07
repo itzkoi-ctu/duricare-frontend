@@ -10,7 +10,12 @@ import type {
   NutrientsDecimal,
 } from '../../types/carePlan';
 import { normalizeCareText, validateCareText } from '../../utils/carePlanCanonical';
-import { addNutrients, formatDecimalDisplay, formatIsoDateDisplay, ZERO_NUTRIENTS } from '../../utils/carePlanDecimal';
+import {
+  computeBudgetProjection,
+  formatDecimalDisplay,
+  formatIsoDateDisplay,
+  ZERO_NUTRIENTS,
+} from '../../utils/carePlanDecimal';
 import {
   CareBadge,
   CareEvidenceDisclosure,
@@ -23,6 +28,7 @@ import {
 
 export function CareDraftReviewAndAccept({
   planDetail,
+  replacedPlanDetail = null,
   activePlans,
   cycle,
   rules,
@@ -41,6 +47,7 @@ export function CareDraftReviewAndAccept({
   onSelectStep,
 }: {
   planDetail: CarePlanDetail | null;
+  replacedPlanDetail?: CarePlanDetail | null;
   activePlans: CarePlanHeadRow[];
   cycle: CycleRow | null;
   rules: CareRuleSummary[];
@@ -87,22 +94,63 @@ export function CareDraftReviewAndAccept({
 
   const { head, revision } = planDetail;
   const snap = revision.snapshot;
-  const activeOtherPlan = activePlans.find((p) => p.state === 'ACTIVE' && p.id !== head.id) ?? null;
+  const targetCycleId = cycle?.id ?? head.cycle_id;
+  const activeOtherPlan =
+    activePlans.find(
+      (p) => p.state === 'ACTIVE' && p.id !== head.id && p.cycle_id === targetCycleId
+    ) ?? null;
   const matchedRule = snap.ruleRevisionId
     ? rules.find((r) => r.ruleRevisionId === snap.ruleRevisionId) ?? null
     : null;
   const ceiling = cycle?.document?.ceilingTotal ?? null;
-
-  const hasKnownLedger =
-    !initialUnknownBudget && completedTotal !== null && reservedTotal !== null;
   const candidateNutrients = snap.reservationTotal ?? ZERO_NUTRIENTS;
-  const projectedCompletedPlusReserved =
-    hasKnownLedger && completedTotal && reservedTotal
-      ? addNutrients(addNutrients(completedTotal, reservedTotal), candidateNutrients)
+
+  const oldPlanTasks =
+    activeOtherPlan && replacedPlanDetail && replacedPlanDetail.head.id === activeOtherPlan.id
+      ? replacedPlanDetail.tasks
       : null;
 
+  const projection = computeBudgetProjection({
+    numeric: snap.numeric,
+    completedTotal,
+    reservedTotal,
+    candidateNutrients,
+    ceilingTotal: ceiling,
+    replacingOldPlanId: activeOtherPlan?.id ?? null,
+    cycleId: targetCycleId,
+    oldPlanTasks,
+    directReservedExcludingOldPlan: activeOtherPlan
+      ? cycle?.document?.reservedExcludingPlan?.[activeOtherPlan.id] ?? null
+      : null,
+    directReleasedByOldPlan: activeOtherPlan
+      ? cycle?.document?.reservedByPlan?.[activeOtherPlan.id] ?? null
+      : null,
+    unknownLedgerOverride: initialUnknownBudget,
+  });
+
+  const {
+    hasKnownLedger,
+    ceilingValid,
+    releaseBasisResolved,
+    releasedByOldPlan,
+    projectedTotal: projectedCompletedPlusReserved,
+    overCeiling: numericOverCeiling,
+  } = projection;
+
+  // R5 / R5b: Block numeric activation/supersede whenever cycle ceiling, ledger, or replacement release basis is missing, unconfirmed, or over-budget
+  const numericEligibilityBlocked = Boolean(
+    snap.numeric &&
+      (!ceilingValid ||
+        !hasKnownLedger ||
+        !releaseBasisResolved ||
+        !snap.profile.homogeneousConfirmed ||
+        numericOverCeiling)
+  );
+
+  const canActivate = reviewedConfirmed && !isMutating && !numericEligibilityBlocked;
+
   const handleConfirmActivate = async () => {
-    if (!reviewedConfirmed) return;
+    if (!canActivate) return;
     if (activeOtherPlan) {
       setSupersedeOpen(true);
       return;
@@ -111,7 +159,7 @@ export function CareDraftReviewAndAccept({
   };
 
   const handleConfirmSupersede = async () => {
-    if (!activeOtherPlan) return;
+    if (!activeOtherPlan || numericEligibilityBlocked || !reviewedConfirmed || isMutating) return;
     setModalError(null);
     const res = await onSupersedePlan(activeOtherPlan.id, planDetail);
     if (res.ok) setSupersedeOpen(false);
@@ -275,14 +323,20 @@ export function CareDraftReviewAndAccept({
             <section className="rounded-2xl border border-border bg-surface p-5 sm:p-6 shadow-xs space-y-4">
               <h3 className="text-lg font-bold text-text">{t('Ngân sách chu kỳ — g chất dinh dưỡng / toàn khu')}</h3>
 
-              {!hasKnownLedger || initialUnknownBudget ? (
+              {!hasKnownLedger || !releaseBasisResolved || initialUnknownBudget ? (
                 <CareNoticeBanner
                   tone="warning"
                   icon="help"
                   title={t('Chưa đủ số liệu tổng hợp ngân sách chu kỳ từ máy chủ')}
-                  description={t(
-                    'Không suy đoán hoặc hiển thị con số giả cho phần đã ghi nhận/đã dành khi phản hồi chưa cung cấp đầy đủ.'
-                  )}
+                  description={
+                    !releaseBasisResolved && activeOtherPlan
+                      ? t(
+                          'Chưa xác định được phần dinh dưỡng còn SCHEDULED sẽ được giải phóng từ kế hoạch đang hiệu lực bị thay thế. Không tự trừ tổng lịch sử khi thiếu dữ liệu từng công việc.'
+                        )
+                      : t(
+                          'Không suy đoán hoặc hiển thị con số giả cho phần đã ghi nhận/đã dành khi phản hồi chưa cung cấp đầy đủ.'
+                        )
+                  }
                 />
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-border">
@@ -292,8 +346,13 @@ export function CareDraftReviewAndAccept({
                         <th className="py-2.5 px-3"></th>
                         <th className="py-2.5 px-3 text-right">{t('Đã ghi nhận')}</th>
                         <th className="py-2.5 px-3 text-right">{t('Đã dành')}</th>
+                        {activeOtherPlan && (
+                          <th className="py-2.5 px-3 text-right">{t('Giải phóng kế hoạch cũ (-)')}</th>
+                        )}
                         <th className="py-2.5 px-3 text-right">{t('Thêm mới')}</th>
-                        <th className="py-2.5 px-3 text-right">{t('Dự kiến sau duyệt')}</th>
+                        <th className="py-2.5 px-3 text-right">
+                          {activeOtherPlan ? t('Dự kiến sau thay thế') : t('Dự kiến sau duyệt')}
+                        </th>
                         <th className="py-2.5 px-3 text-right">{t('Giới hạn')}</th>
                       </tr>
                     </thead>
@@ -309,6 +368,11 @@ export function CareDraftReviewAndAccept({
                             <td className="py-2.5 px-3 text-right text-text">
                               {formatDecimalDisplay(reservedTotal?.[k], locale)} g
                             </td>
+                            {activeOtherPlan && (
+                              <td className="py-2.5 px-3 text-right font-medium text-status-success">
+                                -{formatDecimalDisplay(releasedByOldPlan[k], locale)} g
+                              </td>
+                            )}
                             <td className="py-2.5 px-3 text-right font-semibold text-brand-primary">
                               {formatDecimalDisplay(candidateNutrients[k], locale)} g
                             </td>
@@ -358,6 +422,31 @@ export function CareDraftReviewAndAccept({
           {/* Acceptance / Cancel Actions AFTER evidence */}
           {head.state === 'DRAFT' && (
             <section className="rounded-2xl border border-border bg-surface p-5 shadow-xs space-y-4">
+              {numericEligibilityBlocked && (
+                <CareNoticeBanner
+                  tone="warning"
+                  icon="block"
+                  title={
+                    numericOverCeiling
+                      ? t('Tổng dinh dưỡng dự kiến vượt ngưỡng trần chu kỳ')
+                      : t('Chưa thể kích hoạt kế hoạch bón phân định lượng')
+                  }
+                  description={
+                    numericOverCeiling
+                      ? activeOtherPlan
+                        ? t(
+                            'Tổng đã ghi nhận + phần đã dành được giữ lại (sau khi giải phóng các việc còn SCHEDULED của kế hoạch cũ) + bản nháp mới vượt giới hạn chu kỳ.'
+                          )
+                        : t(
+                            'Tổng đã ghi nhận + đã dành + bản nháp mới vượt giới hạn chu kỳ. Hãy chỉnh sửa liều lượng hoặc hủy kế hoạch cũ trước.'
+                          )
+                      : t(
+                          'Thiếu ngưỡng giới hạn chu kỳ (ceiling), số liệu ngân sách hợp lệ hoặc thông tin phần giữ chỗ sẽ giải phóng từ máy chủ. Kế hoạch kiểm tra thủ công vẫn kích hoạt độc lập.'
+                        )
+                  }
+                />
+              )}
+
               <label className="flex items-start gap-3 p-3 rounded-xl border border-border bg-bg/50 cursor-pointer min-h-[44px]">
                 <input
                   type="checkbox"
@@ -388,7 +477,7 @@ export function CareDraftReviewAndAccept({
                   </button>
                   <button
                     type="button"
-                    disabled={!reviewedConfirmed || isMutating}
+                    disabled={!canActivate}
                     onClick={handleConfirmActivate}
                     className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
                   >
@@ -484,9 +573,9 @@ export function CareDraftReviewAndAccept({
           </button>
           <button
             type="button"
-            disabled={isMutating}
+            disabled={!canActivate}
             onClick={handleConfirmSupersede}
-            className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold cursor-pointer"
+            className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
           >
             {t('Xác nhận thay thế')}
           </button>

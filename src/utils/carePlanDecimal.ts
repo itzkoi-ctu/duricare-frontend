@@ -1,4 +1,4 @@
-import type { FertilizerProductInput, NutrientsDecimal } from '../types/carePlan';
+import type { CareTaskRow, FertilizerProductInput, NutrientsDecimal } from '../types/carePlan';
 
 const SCALE = 16;
 const SCALE_FACTOR = 10n ** BigInt(SCALE);
@@ -115,6 +115,178 @@ export function addNutrients(a: NutrientsDecimal, b: NutrientsDecimal): Nutrient
     N: addDecimals(a.N, b.N),
     P2O5: addDecimals(a.P2O5, b.P2O5),
     K2O: addDecimals(a.K2O, b.K2O),
+  };
+}
+
+export function subtractNutrientsChecked(
+  total: NutrientsDecimal,
+  released: NutrientsDecimal
+): NutrientsDecimal | null {
+  const keys = ['N', 'P2O5', 'K2O'] as const;
+  for (const k of keys) {
+    if (!isCanonicalNutrient(total[k]) || !isCanonicalNutrient(released[k])) {
+      return null;
+    }
+    if (compareDecimals(total[k], released[k]) < 0) {
+      return null;
+    }
+  }
+  return {
+    N: subtractDecimals(total.N, released.N),
+    P2O5: subtractDecimals(total.P2O5, released.P2O5),
+    K2O: subtractDecimals(total.K2O, released.K2O),
+  };
+}
+
+export function isValidNutrientsDecimal(value: NutrientsDecimal | null | undefined): value is NutrientsDecimal {
+  return Boolean(
+    value &&
+      isCanonicalNutrient(value.N) &&
+      isCanonicalNutrient(value.P2O5) &&
+      isCanonicalNutrient(value.K2O)
+  );
+}
+
+export interface BudgetProjectionParams {
+  numeric: boolean;
+  completedTotal: NutrientsDecimal | null;
+  reservedTotal: NutrientsDecimal | null;
+  candidateNutrients: NutrientsDecimal;
+  ceilingTotal: NutrientsDecimal | null;
+  replacingOldPlanId: string | null;
+  cycleId: string | null;
+  oldPlanTasks: CareTaskRow[] | null;
+  directReservedExcludingOldPlan?: NutrientsDecimal | null;
+  directReleasedByOldPlan?: NutrientsDecimal | null;
+  unknownLedgerOverride?: boolean;
+}
+
+export interface BudgetProjectionResult {
+  hasKnownLedger: boolean;
+  ceilingValid: boolean;
+  releaseBasisResolved: boolean;
+  releasedByOldPlan: NutrientsDecimal;
+  effectiveReserved: NutrientsDecimal | null;
+  projectedTotal: NutrientsDecimal | null;
+  overCeiling: boolean;
+}
+
+export function computeBudgetProjection(params: BudgetProjectionParams): BudgetProjectionResult {
+  const ceilingValid = isValidNutrientsDecimal(params.ceilingTotal);
+  const hasKnownLedger =
+    !params.unknownLedgerOverride &&
+    isValidNutrientsDecimal(params.completedTotal) &&
+    isValidNutrientsDecimal(params.reservedTotal);
+
+  if (!params.numeric) {
+    return {
+      hasKnownLedger,
+      ceilingValid,
+      releaseBasisResolved: true,
+      releasedByOldPlan: ZERO_NUTRIENTS,
+      effectiveReserved: hasKnownLedger ? params.reservedTotal : null,
+      projectedTotal: null,
+      overCeiling: false,
+    };
+  }
+
+  let releaseBasisResolved = true;
+  let releasedByOldPlan: NutrientsDecimal = ZERO_NUTRIENTS;
+  let effectiveReserved: NutrientsDecimal | null = hasKnownLedger ? params.reservedTotal : null;
+
+  if (params.replacingOldPlanId) {
+    if (
+      hasKnownLedger &&
+      params.reservedTotal &&
+      isValidNutrientsDecimal(params.directReservedExcludingOldPlan)
+    ) {
+      const derivedRelease = subtractNutrientsChecked(
+        params.reservedTotal,
+        params.directReservedExcludingOldPlan
+      );
+      if (derivedRelease) {
+        releasedByOldPlan = derivedRelease;
+        effectiveReserved = params.directReservedExcludingOldPlan;
+      } else {
+        releaseBasisResolved = false;
+        effectiveReserved = null;
+      }
+    } else if (
+      hasKnownLedger &&
+      params.reservedTotal &&
+      isValidNutrientsDecimal(params.directReleasedByOldPlan)
+    ) {
+      const remaining = subtractNutrientsChecked(
+        params.reservedTotal,
+        params.directReleasedByOldPlan
+      );
+      if (remaining) {
+        releasedByOldPlan = params.directReleasedByOldPlan;
+        effectiveReserved = remaining;
+      } else {
+        releaseBasisResolved = false;
+        effectiveReserved = null;
+      }
+    } else if (params.oldPlanTasks !== null) {
+      let sum = ZERO_NUTRIENTS;
+      let malformed = false;
+      for (const task of params.oldPlanTasks) {
+        if (
+          task.plan_id === params.replacingOldPlanId &&
+          (!params.cycleId || task.cycle_id === params.cycleId) &&
+          task.state === 'SCHEDULED'
+        ) {
+          if (!isValidNutrientsDecimal(task.reservation)) {
+            malformed = true;
+            break;
+          }
+          sum = addNutrients(sum, task.reservation);
+        }
+      }
+      if (malformed || !hasKnownLedger || !params.reservedTotal) {
+        releaseBasisResolved = false;
+        effectiveReserved = null;
+      } else {
+        const remaining = subtractNutrientsChecked(params.reservedTotal, sum);
+        if (remaining) {
+          releasedByOldPlan = sum;
+          effectiveReserved = remaining;
+        } else {
+          releaseBasisResolved = false;
+          effectiveReserved = null;
+        }
+      }
+    } else {
+      releaseBasisResolved = false;
+      effectiveReserved = null;
+    }
+  }
+
+  const candidateValid = isValidNutrientsDecimal(params.candidateNutrients);
+  const projectedTotal =
+    hasKnownLedger &&
+    releaseBasisResolved &&
+    params.completedTotal &&
+    effectiveReserved &&
+    candidateValid
+      ? addNutrients(addNutrients(params.completedTotal, effectiveReserved), params.candidateNutrients)
+      : null;
+
+  const overCeiling = Boolean(
+    ceilingValid &&
+      params.ceilingTotal &&
+      projectedTotal &&
+      exceedsNutrients(projectedTotal, params.ceilingTotal)
+  );
+
+  return {
+    hasKnownLedger,
+    ceilingValid,
+    releaseBasisResolved,
+    releasedByOldPlan,
+    effectiveReserved,
+    projectedTotal,
+    overCeiling,
   };
 }
 

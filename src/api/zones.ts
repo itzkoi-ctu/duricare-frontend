@@ -3,8 +3,8 @@ import type { Zone, ZoneRequest } from '../types/zone';
 import type { SensorMetadata, SensorReading, SensorType } from '../types/sensor';
 
 /** GET /api/zones — returns all zones */
-export async function getZones(): Promise<Zone[]> {
-  const response = await client.get<Zone[]>('/zones');
+export async function getZones(signal?: AbortSignal): Promise<Zone[]> {
+  const response = await client.get<Zone[]>('/zones', { signal });
   return response.data;
 }
 
@@ -32,9 +32,11 @@ export async function getSensors(code: string): Promise<SensorMetadata[]> {
 export async function getLatestReading(
   zoneCode: string,
   type: SensorType,
+  signal?: AbortSignal,
 ): Promise<SensorReading> {
   const response = await client.get<SensorReading>(
     `/zones/${zoneCode}/sensors/${type}/latest`,
+    { signal },
   );
   return response.data;
 }
@@ -49,10 +51,11 @@ export async function getReadings(
   type: SensorType,
   from?: string,
   to?: string,
+  signal?: AbortSignal,
 ): Promise<SensorReading[]> {
   const response = await client.get<SensorReading[]>(
     `/zones/${zoneCode}/sensors/${type}/readings`,
-    { params: { from, to } },
+    { params: { from, to }, signal },
   );
   return response.data;
 }

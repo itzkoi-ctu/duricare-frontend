@@ -132,6 +132,8 @@ export interface CycleDocument {
   // Optional projections when backend provides ledger totals cleanly
   completedTotal?: NutrientsDecimal;
   reservedTotal?: NutrientsDecimal;
+  reservedByPlan?: Record<string, NutrientsDecimal>;
+  reservedExcludingPlan?: Record<string, NutrientsDecimal>;
 }
 
 export interface CycleRow {

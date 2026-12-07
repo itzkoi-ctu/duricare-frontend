@@ -8,6 +8,10 @@ interface ScopedCareStorageData {
   updatedAt: string;
 }
 
+export type SaveRecoveryResult =
+  | { ok: true }
+  | { ok: false; reason: string };
+
 function buildScopeKey(actorId: number | string, farmId: string, zoneId: string): string {
   return `${STORAGE_PREFIX}:a:${String(actorId)}:f:${farmId}:z:${zoneId}`;
 }
@@ -28,7 +32,8 @@ export function loadPendingCareOperation(
       String(op.farmId) !== String(farmId) ||
       String(op.zoneId) !== String(zoneId) ||
       typeof op.operationId !== 'string' ||
-      typeof op.canonicalCommandJson !== 'string'
+      typeof op.canonicalCommandJson !== 'string' ||
+      typeof op.requestHash !== 'string'
     ) {
       return null;
     }
@@ -41,17 +46,33 @@ export function loadPendingCareOperation(
 export function savePendingCareOperation(
   actorId: number | string | null | undefined,
   operation: PendingCareOperation
-): void {
-  if (!actorId) return;
+): SaveRecoveryResult {
+  if (!actorId) {
+    return { ok: false, reason: 'missing_actor_scope' };
+  }
+  const key = buildScopeKey(actorId, operation.farmId, operation.zoneId);
   try {
-    const key = buildScopeKey(actorId, operation.farmId, operation.zoneId);
     const payload: ScopedCareStorageData = {
       pendingOperation: operation,
       updatedAt: new Date().toISOString(),
     };
-    window.localStorage.setItem(key, JSON.stringify(payload));
-  } catch {
-    // Storage quota or private browsing errors fail safe without touching auth state
+    const serialized = JSON.stringify(payload);
+    window.localStorage.setItem(key, serialized);
+
+    // Verify durable readback before admitting a recoverable POST
+    const readback = loadPendingCareOperation(actorId, operation.farmId, operation.zoneId);
+    if (
+      !readback ||
+      readback.operationId !== operation.operationId ||
+      readback.requestHash !== operation.requestHash ||
+      readback.canonicalCommandJson !== operation.canonicalCommandJson
+    ) {
+      return { ok: false, reason: 'readback_verification_failed' };
+    }
+    return { ok: true };
+  } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : 'storage_write_failed';
+    return { ok: false, reason };
   }
 }
 

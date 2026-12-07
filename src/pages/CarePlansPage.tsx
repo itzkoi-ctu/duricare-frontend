@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../i18n/useLanguage';
 import { t } from '../i18n';
@@ -89,9 +89,10 @@ export default function CarePlansPage() {
   const { user } = useAuth();
   const { data: overviewData, farms, selectedFarmId } = useOverviewContext();
 
+  // R4: Design fixture override only allowed in DEV/test builds — completely excluded from production bundles
   const rawFixture = searchParams.get('ccpFixture') as CareSurfaceStateId | null;
   const fixtureState: CareSurfaceStateId | null =
-    (import.meta.env.DEV || import.meta.env.MODE === 'test' || window.location.search.includes('ccpFixture=')) &&
+    (import.meta.env.DEV || import.meta.env.MODE === 'test') &&
     rawFixture &&
     ALL_FIXTURE_STATES.has(rawFixture)
       ? rawFixture
@@ -162,9 +163,57 @@ export default function CarePlansPage() {
   });
 
   const [section, setSection] = useState<WorkspaceSection>(routePlanId ? 'review' : 'calendar');
+  const [recoveryOriginSection, setRecoveryOriginSection] = useState<WorkspaceSection | null>(null);
   const [calendarTab, setCalendarTab] = useState<'scheduled' | 'history' | 'drafts' | 'daily'>('scheduled');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [statusFlash, setStatusFlash] = useState<string | null>(null);
+  const [statusFlashState, setStatusFlashState] = useState<{ scopeKey: string; text: string } | null>(null);
+
+  const scopeKey = `${String(fixtureState ? '1' : user?.id ?? 'anon')}|${resolvedFarmId ?? ''}|${resolvedZoneId ?? ''}|${fixtureState ?? ''}`;
+  const pageScopeRef = useRef({ scopeKey, generation: 0, mounted: true });
+
+  useLayoutEffect(() => {
+    if (pageScopeRef.current.scopeKey !== scopeKey) {
+      pageScopeRef.current = {
+        scopeKey,
+        generation: pageScopeRef.current.generation + 1,
+        mounted: true,
+      };
+    }
+  }, [scopeKey]);
+
+  useEffect(() => {
+    pageScopeRef.current.mounted = true;
+    return () => {
+      pageScopeRef.current.mounted = false;
+      pageScopeRef.current.generation += 1;
+    };
+  }, []);
+
+  const beginPageAsyncScope = () => {
+    const startGen = pageScopeRef.current.generation;
+    const startScope = pageScopeRef.current.scopeKey;
+    return () =>
+      !pageScopeRef.current.mounted ||
+      pageScopeRef.current.generation !== startGen ||
+      pageScopeRef.current.scopeKey !== startScope;
+  };
+
+  const statusFlash = statusFlashState?.scopeKey === scopeKey ? statusFlashState.text : null;
+  const setStatusFlash = (text: string | null) => {
+    setStatusFlashState(text === null ? null : { scopeKey: pageScopeRef.current.scopeKey, text });
+  };
+
+  const isRecoveryScreen = section === 'recovery' && Boolean(workspace.pendingOperation);
+  const formSections: WorkspaceSection[] = ['profile', 'cycle', 'manual', 'fertilizer', 'actual', 'correction'];
+  const activeEditorSection = section === 'recovery' ? recoveryOriginSection : section;
+  const hasPreservedFormOrigin = Boolean(
+    recoveryOriginSection && formSections.includes(recoveryOriginSection)
+  );
+
+  const enterRecovery = (origin: WorkspaceSection) => {
+    setRecoveryOriginSection(origin);
+    setSection('recovery');
+  };
 
   // Sync URL planId route or fixture scenario
   useEffect(() => {
@@ -213,6 +262,7 @@ export default function CarePlansPage() {
     if (resolvedFarmId) next.set('farmId', resolvedFarmId);
     setSearchParams(next, { replace: true });
     setSelectedTaskId(null);
+    setRecoveryOriginSection(null);
     setSection('calendar');
     setCalendarTab('scheduled');
     if (routePlanId) {
@@ -380,139 +430,280 @@ export default function CarePlansPage() {
             onRetry={() => void workspace.loadWorkspace()}
             onStartProfile={() => setSection('profile')}
           />
-        ) : section === 'recovery' && workspace.pendingOperation ? (
-          <CareRecoveryPanel
-            zoneCode={activeZoneLabel}
-            pendingOperation={workspace.pendingOperation}
-            apiError={workspace.apiError}
-            isMutating={workspace.isMutating}
-            onReadback={async () => {
-              const ok = await workspace.readbackPendingOperation();
-              if (ok) {
-                setStatusFlash(t('Đã khôi phục kết quả thao tác thành công.'));
-                setSection('calendar');
-              }
-            }}
-            onReplaySameUuid={async () => {
-              const ok = await workspace.replayPendingOperation();
-              if (ok) {
-                setStatusFlash(t('Đã khôi phục kết quả thao tác thành công.'));
-                setSection('calendar');
-              }
-            }}
-            onReloadContext={async () => {
-              workspace.discardPendingOperation();
-              await workspace.loadWorkspace();
-              setSection('calendar');
-            }}
-            onDismissKeepContext={() => {
-              workspace.discardPendingOperation();
-              setSection('calendar');
-            }}
-          />
-        ) : section === 'profile' ? (
-          <CareCohortProfileForm
-            zoneCode={activeZoneLabel}
-            profile={workspace.context?.profile ?? null}
-            cycle={workspace.context?.cycle ?? null}
-            isMutating={workspace.isMutating}
-            serverError={workspace.apiError}
-            initialMixedConflict={fx?.initialProfileMixConflict}
-            initialLocked={fx?.initialProfileLocked}
-            initialInvalid={fx?.initialProfileInvalid}
-            onSelectStep={handleStepNav}
-            onCancel={() => setSection('calendar')}
-            onSaveProfile={async (payload, summary) => {
-              const res = await workspace.submitCommand('SET_PROFILE', payload, summary);
-              if (res.ok) {
-                setStatusFlash(t('Đã lưu hồ sơ khu vực. Tiếp theo hãy đối soát chu kỳ.'));
-                setSection('cycle');
-              } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
-              }
-              return { ok: res.ok };
-            }}
-          />
-        ) : section === 'cycle' ? (
-          <CareCycleReconciliation
-            zoneCode={activeZoneLabel}
-            profile={workspace.context?.profile ?? null}
-            cycle={workspace.context?.cycle ?? null}
-            isMutating={workspace.isMutating}
-            serverError={workspace.apiError}
-            initialHistoryMismatch={fx?.initialCycleHistoryEpochMismatch}
-            initialKnownZero={fx?.initialCycleKnownZero}
-            onSelectStep={handleStepNav}
-            onBack={() => setSection('profile')}
-            onReconcile={async (payload, summary) => {
-              const res = await workspace.submitCommand('RECONCILE_CYCLE', payload, summary);
-              if (res.ok) {
-                setStatusFlash(t('Đã đối soát chu kỳ thành công. Bạn có thể tạo bản nháp kế hoạch.'));
-                setSection('manual');
-              } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
-              }
-              return { ok: res.ok };
-            }}
-          />
-        ) : section === 'manual' ? (
-          <CareManualPlanEditor
-            zoneCode={activeZoneLabel}
-            profile={workspace.context?.profile ?? null}
-            cycle={workspace.context?.cycle ?? null}
-            existingDraft={workspace.activePlanDetail}
-            isMutating={workspace.isMutating}
-            serverError={workspace.apiError}
-            initialInvalid={fx?.initialManualInvalid}
-            initialUnsavedPrompt={fx?.initialUnsavedExit}
-            onSelectStep={handleStepNav}
-            onCancel={() => setSection('calendar')}
-            onOpenFertilizer={() => setSection('fertilizer')}
-            onSaveDraft={async (payload, summary) => {
-              const res = await workspace.submitCommand('SAVE_DRAFT', payload, summary);
-              if (res.ok) {
-                const newPlanId = res.receipt?.result?.planId as string | undefined;
-                if (newPlanId) {
-                  await workspace.fetchPlanDetailById(newPlanId);
+        ) : (
+          <>
+            {isRecoveryScreen && workspace.pendingOperation && (
+              <CareRecoveryPanel
+                zoneCode={activeZoneLabel}
+                pendingOperation={workspace.pendingOperation}
+                apiError={workspace.apiError}
+                isMutating={workspace.isMutating}
+                onReadback={async () => {
+                  const isStale = beginPageAsyncScope();
+                  const ok = await workspace.readbackPendingOperation();
+                  if (isStale()) return;
+                  if (ok) {
+                    setStatusFlash(t('Đã khôi phục kết quả thao tác thành công.'));
+                    setRecoveryOriginSection(null);
+                    setSection('calendar');
+                  }
+                }}
+                onReplaySameUuid={async () => {
+                  const isStale = beginPageAsyncScope();
+                  const ok = await workspace.replayPendingOperation();
+                  if (isStale()) return;
+                  if (ok) {
+                    setStatusFlash(t('Đã khôi phục kết quả thao tác thành công.'));
+                    setRecoveryOriginSection(null);
+                    setSection('calendar');
+                  }
+                }}
+                onDismissConflict={() => {
+                  if (workspace.discardPendingOperation()) {
+                    const back = recoveryOriginSection ?? 'calendar';
+                    setRecoveryOriginSection(null);
+                    setSection(back);
+                  }
+                }}
+                onDeferView={() => {
+                  setRecoveryOriginSection(null);
+                  setSection('calendar');
+                }}
+                onReturnToForm={
+                  hasPreservedFormOrigin
+                    ? () => {
+                        const back = recoveryOriginSection!;
+                        setRecoveryOriginSection(null);
+                        setSection(back);
+                      }
+                    : undefined
                 }
-                setStatusFlash(t('Đã lưu bản nháp. Rà soát kỹ trước khi kích hoạt kế hoạch.'));
-                setSection('review');
-              } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
-              }
-              return { ok: res.ok };
-            }}
-          />
-        ) : section === 'fertilizer' ? (
-          <CareFertilizerPlanEditor
-            zoneCode={activeZoneLabel}
-            profile={workspace.context?.profile ?? null}
-            cycle={workspace.context?.cycle ?? null}
-            rules={workspace.rules}
-            isMutating={workspace.isMutating}
-            serverError={workspace.apiError}
-            onSelectStep={handleStepNav}
-            onGoProfile={() => setSection('profile')}
-            onGoCycle={() => setSection('cycle')}
-            onSwitchManual={() => setSection('manual')}
-            onSaveDraft={async (payload, summary) => {
-              const res = await workspace.submitCommand('SAVE_DRAFT', payload, summary);
-              if (res.ok) {
-                const newPlanId = res.receipt?.result?.planId as string | undefined;
-                if (newPlanId) {
-                  await workspace.fetchPlanDetailById(newPlanId);
-                }
-                setStatusFlash(t('Đã lưu bản nháp bón phân. Vui lòng rà soát trước khi xác nhận.'));
-                setSection('review');
-              } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
-              }
-              return { ok: res.ok };
-            }}
-          />
-        ) : section === 'review' ? (
+                onReloadContext={async () => {
+                  const isStale = beginPageAsyncScope();
+                  workspace.discardPendingOperation();
+                  await workspace.loadWorkspace({ background: true });
+                  if (isStale()) return;
+                  const back = recoveryOriginSection ?? 'calendar';
+                  setRecoveryOriginSection(null);
+                  setSection(back);
+                }}
+              />
+            )}
+
+            <div className={isRecoveryScreen ? 'hidden' : 'contents'}>
+              {activeEditorSection === 'profile' ? (
+                <CareCohortProfileForm
+                  key={`profile:${resolvedFarmId ?? '0'}:${resolvedZoneId ?? '0'}`}
+                  zoneCode={activeZoneLabel}
+                  profile={workspace.context?.profile ?? null}
+                  cycle={workspace.context?.cycle ?? null}
+                  isMutating={workspace.isMutating}
+                  serverError={workspace.apiError}
+                  initialMixedConflict={fx?.initialProfileMixConflict}
+                  initialLocked={fx?.initialProfileLocked}
+                  initialInvalid={fx?.initialProfileInvalid}
+                  onSelectStep={handleStepNav}
+                  onCancel={() => {
+                    setRecoveryOriginSection(null);
+                    setSection('calendar');
+                  }}
+                  onSaveProfile={async (payload, summary) => {
+                    const isStale = beginPageAsyncScope();
+                    const res = await workspace.submitCommand('SET_PROFILE', payload, summary);
+                    if (isStale()) return { ok: false };
+                    if (res.ok) {
+                      setRecoveryOriginSection(null);
+                      setStatusFlash(t('Đã lưu hồ sơ khu vực. Tiếp theo hãy đối soát chu kỳ.'));
+                      setSection('cycle');
+                    } else if (res.uncertain || res.conflict) {
+                      enterRecovery('profile');
+                    }
+                    return { ok: res.ok };
+                  }}
+                />
+              ) : activeEditorSection === 'cycle' ? (
+                <CareCycleReconciliation
+                  key={`cycle:${resolvedFarmId ?? '0'}:${resolvedZoneId ?? '0'}`}
+                  zoneCode={activeZoneLabel}
+                  profile={workspace.context?.profile ?? null}
+                  cycle={workspace.context?.cycle ?? null}
+                  isMutating={workspace.isMutating}
+                  serverError={workspace.apiError}
+                  initialHistoryMismatch={fx?.initialCycleHistoryEpochMismatch}
+                  initialKnownZero={fx?.initialCycleKnownZero}
+                  onSelectStep={handleStepNav}
+                  onBack={() => {
+                    setRecoveryOriginSection(null);
+                    setSection('profile');
+                  }}
+                  onReconcile={async (payload, summary) => {
+                    const isStale = beginPageAsyncScope();
+                    const res = await workspace.submitCommand('RECONCILE_CYCLE', payload, summary);
+                    if (isStale()) return { ok: false };
+                    if (res.ok) {
+                      setRecoveryOriginSection(null);
+                      setStatusFlash(t('Đã đối soát chu kỳ thành công. Bạn có thể tạo bản nháp kế hoạch.'));
+                      setSection('manual');
+                    } else if (res.uncertain || res.conflict) {
+                      enterRecovery('cycle');
+                    }
+                    return { ok: res.ok };
+                  }}
+                />
+              ) : activeEditorSection === 'manual' ? (
+                <CareManualPlanEditor
+                  key={`manual:${resolvedFarmId ?? '0'}:${resolvedZoneId ?? '0'}`}
+                  zoneCode={activeZoneLabel}
+                  profile={workspace.context?.profile ?? null}
+                  cycle={workspace.context?.cycle ?? null}
+                  existingDraft={workspace.activePlanDetail}
+                  isMutating={workspace.isMutating}
+                  serverError={workspace.apiError}
+                  initialInvalid={fx?.initialManualInvalid}
+                  initialUnsavedPrompt={fx?.initialUnsavedExit}
+                  onSelectStep={handleStepNav}
+                  onCancel={() => {
+                    setRecoveryOriginSection(null);
+                    setSection('calendar');
+                  }}
+                  onOpenFertilizer={() => {
+                    setRecoveryOriginSection(null);
+                    setSection('fertilizer');
+                  }}
+                  onSaveDraft={async (payload, summary) => {
+                    const isStale = beginPageAsyncScope();
+                    const res = await workspace.submitCommand('SAVE_DRAFT', payload, summary);
+                    if (isStale()) return { ok: false };
+                    if (res.ok) {
+                      setRecoveryOriginSection(null);
+                      const newPlanId = res.receipt?.result?.planId as string | undefined;
+                      if (newPlanId) {
+                        const loaded = await workspace.fetchPlanDetailById(newPlanId);
+                        if (isStale() || !loaded) return { ok: false };
+                      }
+                      setStatusFlash(t('Đã lưu bản nháp. Rà soát kỹ trước khi kích hoạt kế hoạch.'));
+                      setSection('review');
+                    } else if (res.uncertain || res.conflict) {
+                      enterRecovery('manual');
+                    }
+                    return { ok: res.ok };
+                  }}
+                />
+              ) : activeEditorSection === 'fertilizer' ? (
+                <CareFertilizerPlanEditor
+                  key={`fert:${resolvedFarmId ?? '0'}:${resolvedZoneId ?? '0'}`}
+                  zoneCode={activeZoneLabel}
+                  profile={workspace.context?.profile ?? null}
+                  cycle={workspace.context?.cycle ?? null}
+                  rules={workspace.rules}
+                  isMutating={workspace.isMutating}
+                  serverError={workspace.apiError}
+                  onSelectStep={handleStepNav}
+                  onGoProfile={() => {
+                    setRecoveryOriginSection(null);
+                    setSection('profile');
+                  }}
+                  onGoCycle={() => {
+                    setRecoveryOriginSection(null);
+                    setSection('cycle');
+                  }}
+                  onSwitchManual={() => {
+                    setRecoveryOriginSection(null);
+                    setSection('manual');
+                  }}
+                  onSaveDraft={async (payload, summary) => {
+                    const isStale = beginPageAsyncScope();
+                    const res = await workspace.submitCommand('SAVE_DRAFT', payload, summary);
+                    if (isStale()) return { ok: false };
+                    if (res.ok) {
+                      setRecoveryOriginSection(null);
+                      const newPlanId = res.receipt?.result?.planId as string | undefined;
+                      if (newPlanId) {
+                        const loaded = await workspace.fetchPlanDetailById(newPlanId);
+                        if (isStale() || !loaded) return { ok: false };
+                      }
+                      setStatusFlash(t('Đã lưu bản nháp bón phân. Vui lòng rà soát trước khi xác nhận.'));
+                      setSection('review');
+                    } else if (res.uncertain || res.conflict) {
+                      enterRecovery('fertilizer');
+                    }
+                    return { ok: res.ok };
+                  }}
+                />
+              ) : activeEditorSection === 'actual' && selectedTask ? (
+                <CareExecutionAndCorrection
+                  key={`actual:${selectedTask.id}`}
+                  task={selectedTask}
+                  mode="complete"
+                  isMutating={workspace.isMutating}
+                  serverError={workspace.apiError}
+                  initialOverBudget={fx?.initialOverBudgetActual}
+                  initialReportedNotValidated={fx?.initialReportedNotValidated}
+                  onCancel={() => {
+                    setRecoveryOriginSection(null);
+                    setSection('calendar');
+                    setCalendarTab('daily');
+                  }}
+                  onSubmitCompletion={async (kind, rawPayload, summary) => {
+                    const isStale = beginPageAsyncScope();
+                    const cycleVer = workspace.context?.cycle?.version ?? '1';
+                    const res = await workspace.submitCommand(
+                      kind,
+                      { ...rawPayload, expectedCycleVersion: cycleVer },
+                      summary
+                    );
+                    if (isStale()) return { ok: false };
+                    if (res.ok) {
+                      setRecoveryOriginSection(null);
+                      setStatusFlash(t('Đã ghi nhận công việc thực tế và đồng bộ sang Nhật ký chăm sóc.'));
+                      setSection('calendar');
+                      setCalendarTab('history');
+                    } else if (res.uncertain || res.conflict) {
+                      enterRecovery('actual');
+                    }
+                    return { ok: res.ok };
+                  }}
+                />
+              ) : activeEditorSection === 'correction' && selectedTask ? (
+                <CareExecutionAndCorrection
+                  key={`correction:${selectedTask.id}`}
+                  task={selectedTask}
+                  mode="correct"
+                  isMutating={workspace.isMutating}
+                  serverError={workspace.apiError}
+                  initialOverBudget={fx?.initialCorrectionOverbudget}
+                  onCancel={() => {
+                    setRecoveryOriginSection(null);
+                    setSection('calendar');
+                    setCalendarTab('history');
+                  }}
+                  onSubmitCompletion={async (kind, rawPayload, summary) => {
+                    const isStale = beginPageAsyncScope();
+                    const cycleVer = workspace.context?.cycle?.version ?? '1';
+                    const res = await workspace.submitCommand(
+                      kind,
+                      { ...rawPayload, expectedCycleVersion: cycleVer },
+                      summary
+                    );
+                    if (isStale()) return { ok: false };
+                    if (res.ok) {
+                      setRecoveryOriginSection(null);
+                      setStatusFlash(t('Đã lưu bản ghi cải chính thực hiện (hiệu số chính xác).'));
+                      setSection('calendar');
+                      setCalendarTab('history');
+                    } else if (res.uncertain || res.conflict) {
+                      enterRecovery('correction');
+                    }
+                    return { ok: res.ok };
+                  }}
+                />
+              ) : null}
+            </div>
+
+            {!isRecoveryScreen && section === 'review' ? (
           <CareDraftReviewAndAccept
             planDetail={workspace.activePlanDetail}
+            replacedPlanDetail={workspace.activeCyclePlanDetail}
             activePlans={workspace.plans}
             cycle={workspace.context?.cycle ?? null}
             rules={workspace.rules}
@@ -537,6 +728,7 @@ export default function CarePlansPage() {
             }}
             onActivatePlan={async (detail) => {
               if (!workspace.context?.cycle) return { ok: false };
+              const isStale = beginPageAsyncScope();
               const res = await workspace.submitCommand(
                 'ACTIVATE_PLAN',
                 {
@@ -548,18 +740,20 @@ export default function CarePlansPage() {
                 },
                 t('Kích hoạt kế hoạch {0}', [detail.revision.snapshot.title])
               );
+              if (isStale()) return { ok: false };
               if (res.ok) {
                 setStatusFlash(t('Đã kích hoạt kế hoạch chăm sóc và ghi vào Lịch.'));
                 setSection('calendar');
                 setCalendarTab('scheduled');
               } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
+                enterRecovery('review');
               }
               return { ok: res.ok };
             }}
             onSupersedePlan={async (oldPlanId, newDetail) => {
               const oldPlan = workspace.plans.find((p) => p.id === oldPlanId);
               if (!oldPlan || !workspace.context?.cycle) return { ok: false };
+              const isStale = beginPageAsyncScope();
               const res = await workspace.submitCommand(
                 'SUPERSEDE_PLAN',
                 {
@@ -573,17 +767,19 @@ export default function CarePlansPage() {
                 },
                 t('Thay thế kế hoạch bằng {0}', [newDetail.revision.snapshot.title])
               );
+              if (isStale()) return { ok: false };
               if (res.ok) {
                 setStatusFlash(t('Đã thay thế kế hoạch cũ thành công.'));
                 setSection('calendar');
                 setCalendarTab('scheduled');
               } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
+                enterRecovery('review');
               }
               return { ok: res.ok };
             }}
             onCancelPlan={async (planId, version, reason) => {
               if (!workspace.context?.cycle) return { ok: false };
+              const isStale = beginPageAsyncScope();
               const res = await workspace.submitCommand(
                 'CANCEL_PLAN',
                 {
@@ -594,73 +790,17 @@ export default function CarePlansPage() {
                 },
                 t('Hủy kế hoạch {0}', [planId])
               );
+              if (isStale()) return { ok: false };
               if (res.ok) {
                 setStatusFlash(t('Đã hủy kế hoạch và nhả phần dinh dưỡng đã dành.'));
                 setSection('calendar');
               } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
+                enterRecovery('review');
               }
               return { ok: res.ok };
             }}
           />
-        ) : section === 'actual' && selectedTask ? (
-          <CareExecutionAndCorrection
-            task={selectedTask}
-            mode="complete"
-            isMutating={workspace.isMutating}
-            serverError={workspace.apiError}
-            initialOverBudget={fx?.initialOverBudgetActual}
-            initialReportedNotValidated={fx?.initialReportedNotValidated}
-            onCancel={() => {
-              setSection('calendar');
-              setCalendarTab('daily');
-            }}
-            onSubmitCompletion={async (kind, rawPayload, summary) => {
-              const cycleVer = workspace.context?.cycle?.version ?? '1';
-              const res = await workspace.submitCommand(
-                kind,
-                { ...rawPayload, expectedCycleVersion: cycleVer },
-                summary
-              );
-              if (res.ok) {
-                setStatusFlash(t('Đã ghi nhận công việc thực tế và đồng bộ sang Nhật ký chăm sóc.'));
-                setSection('calendar');
-                setCalendarTab('history');
-              } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
-              }
-              return { ok: res.ok };
-            }}
-          />
-        ) : section === 'correction' && selectedTask ? (
-          <CareExecutionAndCorrection
-            task={selectedTask}
-            mode="correct"
-            isMutating={workspace.isMutating}
-            serverError={workspace.apiError}
-            initialOverBudget={fx?.initialCorrectionOverbudget}
-            onCancel={() => {
-              setSection('calendar');
-              setCalendarTab('history');
-            }}
-            onSubmitCompletion={async (kind, rawPayload, summary) => {
-              const cycleVer = workspace.context?.cycle?.version ?? '1';
-              const res = await workspace.submitCommand(
-                kind,
-                { ...rawPayload, expectedCycleVersion: cycleVer },
-                summary
-              );
-              if (res.ok) {
-                setStatusFlash(t('Đã lưu bản ghi cải chính thực hiện (hiệu số chính xác).'));
-                setSection('calendar');
-                setCalendarTab('history');
-              } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
-              }
-              return { ok: res.ok };
-            }}
-          />
-        ) : section === 'reminders' ? (
+        ) : !isRecoveryScreen && section === 'reminders' ? (
           <CareReminderPreferenceCard
             zoneCode={activeZoneLabel}
             farmId={resolvedFarmId ?? '0'}
@@ -671,6 +811,7 @@ export default function CarePlansPage() {
             serverError={workspace.apiError}
             initialUnknown={fx?.initialReminderUnknown}
             onToggleReminder={async (nextEnabled, expectedVersion) => {
+              const isStale = beginPageAsyncScope();
               const res = await workspace.submitCommand(
                 'SET_REMINDER_PREFERENCE',
                 {
@@ -679,6 +820,7 @@ export default function CarePlansPage() {
                 },
                 nextEnabled ? t('Bật nhắc lịch chăm sóc') : t('Tắt nhắc lịch chăm sóc')
               );
+              if (isStale()) return { ok: false };
               if (res.ok) {
                 setStatusFlash(
                   nextEnabled
@@ -686,19 +828,19 @@ export default function CarePlansPage() {
                     : t('Đã tắt nhắc lịch chăm sóc cho khu vực này.')
                 );
               } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
+                enterRecovery('reminders');
               }
               return { ok: res.ok };
             }}
           />
-        ) : !workspace.context?.profile && !workspace.context?.cycle && workspace.plans.length === 0 && fx?.stateId === 'empty' ? (
+        ) : !isRecoveryScreen && !workspace.context?.profile && !workspace.context?.cycle && workspace.plans.length === 0 && fx?.stateId === 'empty' ? (
           <CareAvailabilityGate
             status="ready"
             apiError={null}
             onRetry={() => void workspace.loadWorkspace()}
             onStartProfile={() => setSection('profile')}
           />
-        ) : (
+        ) : !isRecoveryScreen && !formSections.includes(section) ? (
           <CareCalendarView
             zones={zones}
             selectedZoneId={resolvedZoneId}
@@ -727,8 +869,10 @@ export default function CarePlansPage() {
             }}
             onInspectEligibility={workspace.inspectEligibility}
             onLoadMoreTasks={() => void workspace.loadMoreTasks()}
-            onOpenPlanDetail={(id) => {
-              void workspace.fetchPlanDetailById(id);
+            onOpenPlanDetail={async (id) => {
+              const isStale = beginPageAsyncScope();
+              const loaded = await workspace.fetchPlanDetailById(id);
+              if (isStale() || !loaded) return;
               setSection('review');
             }}
             onOpenProfile={() => setSection('profile')}
@@ -748,6 +892,7 @@ export default function CarePlansPage() {
             }}
             onRescheduleTask={async (task, newDate, reason) => {
               if (!workspace.context?.cycle) return { ok: false };
+              const isStale = beginPageAsyncScope();
               const res = await workspace.submitCommand(
                 'RESCHEDULE_TASK',
                 {
@@ -759,15 +904,17 @@ export default function CarePlansPage() {
                 },
                 t('Dời lịch: {0}', [task.approved_payload.title])
               );
+              if (isStale()) return { ok: false };
               if (res.ok) {
                 setStatusFlash(t('Đã dời lịch công việc.'));
               } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
+                enterRecovery('calendar');
               }
               return { ok: res.ok };
             }}
             onSkipTask={async (task, reason) => {
               if (!workspace.context?.cycle) return { ok: false };
+              const isStale = beginPageAsyncScope();
               const res = await workspace.submitCommand(
                 'SKIP_TASK',
                 {
@@ -778,14 +925,17 @@ export default function CarePlansPage() {
                 },
                 t('Bỏ qua: {0}', [task.approved_payload.title])
               );
+              if (isStale()) return { ok: false };
               if (res.ok) {
                 setStatusFlash(t('Đã đánh dấu bỏ qua công việc.'));
               } else if (res.uncertain || res.conflict) {
-                setSection('recovery');
+                enterRecovery('calendar');
               }
               return { ok: res.ok };
             }}
           />
+        ) : null}
+          </>
         )}
 
         {/* Workspace Footer Strip */}

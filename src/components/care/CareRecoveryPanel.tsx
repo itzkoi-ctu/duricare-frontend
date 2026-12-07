@@ -10,16 +10,20 @@ export function CareRecoveryPanel({
   onReadback,
   onReplaySameUuid,
   onReloadContext,
-  onDismissKeepContext,
+  onDismissConflict,
+  onDeferView,
+  onReturnToForm,
 }: {
   zoneCode: string;
   pendingOperation: PendingCareOperation;
   apiError: CareApiErrorInfo | null;
   isMutating: boolean;
-  onReadback: () => Promise<void>;
-  onReplaySameUuid: () => Promise<void>;
+  onReadback: () => Promise<unknown>;
+  onReplaySameUuid: () => Promise<unknown>;
   onReloadContext: () => Promise<void>;
-  onDismissKeepContext: () => void;
+  onDismissConflict?: () => void;
+  onDeferView?: () => void;
+  onReturnToForm?: () => void;
 }) {
   const isNotFound = pendingOperation.status === 'READBACK_NOT_FOUND';
   const is503 = pendingOperation.status === 'VALIDATION_UNAVAILABLE';
@@ -38,9 +42,13 @@ export function CareRecoveryPanel({
     ? pendingOperation.lastErrorMessage ??
       t('Dữ liệu trên máy chủ đã thay đổi. Không tự động ghi đè; hãy tải lại ngữ cảnh mới để đối chiếu.')
     : is503
-    ? t('Máy chủ chưa thực hiện ghi dữ liệu vì dịch vụ kiểm tra tạm thời không sẵn sàng.')
+    ? t(
+        'Máy chủ trả 503 khi kiểm tra/lưu trữ và chưa thể khẳng định chắc chắn kết quả ghi nhận. Hãy kiểm tra kết quả (readback) hoặc thử lại đúng mã thao tác cũ.'
+      )
     : isNotFound
-    ? t('Tra cứu biên nhận trả về 404 (not_found): thao tác cũ chưa hoàn tất ghi nhận. Bạn có thể gửi lại đúng mã thao tác cũ hoặc hủy chờ để nhập lại.')
+    ? t(
+        'Tra cứu biên nhận trả về 404 (not_found): máy chủ chưa trả biên nhận cho mã thao tác này, nhưng không thể suy ra chắc chắn lệnh trước chưa từng chạm tới máy chủ. Vui lòng kiểm tra lại hoặc thử lại đúng mã thao tác cũ; không tạo mã mới để tránh trùng lặp.'
+      )
     : t('Kết nối bị gián đoạn. Thao tác đã gửi có thể vẫn đang chạy hoặc đã hoàn tất.');
 
   return (
@@ -89,9 +97,11 @@ export function CareRecoveryPanel({
         </dl>
 
         <p className="text-sm text-text-secondary">
-          {t(
-            'Khóa bảo vệ chống gửi trùng đang bật. Chỉ kiểm tra lại hoặc thử lại đúng mã thao tác cũ để tránh tạo bản ghi trùng lặp.'
-          )}
+          {isConflict
+            ? t('Phiên bản máy chủ đã thay đổi trước khi thao tác này được áp dụng. Bạn có thể đóng thông báo xung đột hoặc tải lại ngữ cảnh mới nhất.')
+            : t(
+                'Khóa bảo vệ chống gửi trùng đang bật: các thao tác mới đang bị khóa cho đến khi kiểm tra lại (readback) hoặc thử lại đúng mã thao tác cũ hoàn tất.'
+              )}
         </p>
 
         <CareTechnicalDetails
@@ -99,30 +109,52 @@ export function CareRecoveryPanel({
             { label: 'operationId', value: pendingOperation.operationId },
             { label: 'requestHash (CCP-CANON-1)', value: pendingOperation.requestHash },
             { label: 'kind', value: pendingOperation.kind },
+            { label: 'status', value: pendingOperation.status },
             { label: 'errorCode', value: pendingOperation.lastErrorCode ?? undefined },
           ]}
         />
 
         <div className="pt-2 border-t border-border flex flex-wrap justify-end gap-3">
-          <button
-            type="button"
-            onClick={onDismissKeepContext}
-            className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
-          >
-            {t('Hủy mã thao tác chờ (giữ biểu mẫu)')}
-          </button>
-
           {isConflict ? (
-            <button
-              type="button"
-              disabled={isMutating}
-              onClick={() => void onReloadContext()}
-              className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold cursor-pointer"
-            >
-              {t('Tải lại ngữ cảnh mới nhất')}
-            </button>
+            <>
+              {onDismissConflict && (
+                <button
+                  type="button"
+                  onClick={onDismissConflict}
+                  className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                >
+                  {t('Đóng xung đột (giữ biểu mẫu)')}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={() => void onReloadContext()}
+                className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold cursor-pointer"
+              >
+                {t('Tải lại ngữ cảnh mới nhất')}
+              </button>
+            </>
           ) : (
             <>
+              {onReturnToForm && (
+                <button
+                  type="button"
+                  onClick={onReturnToForm}
+                  className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                >
+                  {t('Quay lại biểu mẫu (giữ khóa chờ)')}
+                </button>
+              )}
+              {onDeferView && (
+                <button
+                  type="button"
+                  onClick={onDeferView}
+                  className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                >
+                  {t('Xem lại lịch (giữ khóa chờ)')}
+                </button>
+              )}
               <button
                 type="button"
                 disabled={isMutating}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { t } from '../../i18n';
 import { GROWTH_STAGE_LABELS, type GrowthStage } from '../../types/zone';
 import type { CareApiErrorInfo, CycleRow, ProfileRevisionRow } from '../../types/carePlan';
@@ -48,6 +48,7 @@ export function CareCohortProfileForm({
   const [evidenceText, setEvidenceText] = useState(
     profile?.snapshot.evidenceRefs?.join('\n') ?? ''
   );
+  const hasLocalEditsRef = useRef(false);
   const [validationError, setValidationError] = useState<string | null>(
     initialInvalid
       ? t('Số cây thực tế phải là số nguyên dương từ 1 đến 100.000 và ngày trồng không được ở tương lai.')
@@ -57,7 +58,7 @@ export function CareCohortProfileForm({
   );
 
   useEffect(() => {
-    if (profile && !initialInvalid) {
+    if (profile && !initialInvalid && !hasLocalEditsRef.current) {
       setTreeCount(profile.snapshot.treeCount);
       setVariety(profile.snapshot.variety);
       setPlantingDate(profile.snapshot.plantingDate);
@@ -112,7 +113,7 @@ export function CareCohortProfileForm({
       return;
     }
 
-    await onSaveProfile(
+    const res = await onSaveProfile(
       {
         expectedVersion: profile?.revision ?? '0',
         treeCount: trimmedCount,
@@ -124,6 +125,9 @@ export function CareCohortProfileForm({
       },
       t('Cập nhật hồ sơ khu vực {0}', [zoneCode])
     );
+    if (res.ok) {
+      hasLocalEditsRef.current = false;
+    }
   };
 
   return (
@@ -173,7 +177,10 @@ export function CareCohortProfileForm({
                 type="text"
                 inputMode="numeric"
                 value={treeCount}
-                onChange={(e) => setTreeCount(e.target.value)}
+                onChange={(e) => {
+                  hasLocalEditsRef.current = true;
+                  setTreeCount(e.target.value);
+                }}
                 disabled={identityLocked}
                 placeholder="10"
                 className="w-full min-h-[44px] h-11 px-3.5 rounded-lg border border-border bg-surface text-[16px] sm:text-sm text-text disabled:bg-bg disabled:text-text-muted focus:outline-2 focus:outline-brand-primary"
@@ -187,7 +194,10 @@ export function CareCohortProfileForm({
               <input
                 type="text"
                 value={variety}
-                onChange={(e) => setVariety(e.target.value)}
+                onChange={(e) => {
+                  hasLocalEditsRef.current = true;
+                  setVariety(e.target.value);
+                }}
                 disabled={identityLocked}
                 placeholder="Ri6"
                 className="w-full min-h-[44px] h-11 px-3.5 rounded-lg border border-border bg-surface text-[16px] sm:text-sm text-text disabled:bg-bg disabled:text-text-muted focus:outline-2 focus:outline-brand-primary"
@@ -201,7 +211,10 @@ export function CareCohortProfileForm({
               <input
                 type="date"
                 value={plantingDate}
-                onChange={(e) => setPlantingDate(e.target.value)}
+                onChange={(e) => {
+                  hasLocalEditsRef.current = true;
+                  setPlantingDate(e.target.value);
+                }}
                 disabled={identityLocked}
                 max={todayHoChiMinhDate()}
                 className="w-full min-h-[44px] h-11 px-3.5 rounded-lg border border-border bg-surface text-[16px] sm:text-sm text-text disabled:bg-bg disabled:text-text-muted focus:outline-2 focus:outline-brand-primary"
@@ -214,7 +227,10 @@ export function CareCohortProfileForm({
               </span>
               <select
                 value={growthStage}
-                onChange={(e) => setGrowthStage(e.target.value)}
+                onChange={(e) => {
+                  hasLocalEditsRef.current = true;
+                  setGrowthStage(e.target.value);
+                }}
                 className="w-full min-h-[44px] h-11 px-3.5 rounded-lg border border-border bg-surface text-[16px] sm:text-sm text-text focus:outline-2 focus:outline-brand-primary"
               >
                 {(Object.entries(GROWTH_STAGE_LABELS) as [GrowthStage, string][]).map(
@@ -232,7 +248,10 @@ export function CareCohortProfileForm({
             <input
               type="checkbox"
               checked={homogeneousConfirmed}
-              onChange={(e) => setHomogeneousConfirmed(e.target.checked)}
+              onChange={(e) => {
+                hasLocalEditsRef.current = true;
+                setHomogeneousConfirmed(e.target.checked);
+              }}
               className="mt-0.5 w-5 h-5 accent-brand-primary shrink-0 cursor-pointer"
             />
             <span className="text-sm font-medium text-text leading-snug">
@@ -256,7 +275,10 @@ export function CareCohortProfileForm({
             <textarea
               rows={3}
               value={evidenceText}
-              onChange={(e) => setEvidenceText(e.target.value)}
+              onChange={(e) => {
+                hasLocalEditsRef.current = true;
+                setEvidenceText(e.target.value);
+              }}
               placeholder={t('Ví dụ: Sổ kiểm đếm vườn ngày 07/12/2026')}
               className="w-full px-3.5 py-2.5 rounded-lg border border-border bg-surface text-[16px] sm:text-sm text-text focus:outline-2 focus:outline-brand-primary"
             />

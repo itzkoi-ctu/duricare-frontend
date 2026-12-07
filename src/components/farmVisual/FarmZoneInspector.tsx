@@ -4,6 +4,7 @@ import type { Zone } from '../../types/zone';
 import type { SensorReading } from '../../types/sensor';
 import { getLatestReading } from '../../api/zones';
 import { t } from '../../i18n';
+import { buildZoneDetailPath } from '../../utils/zoneRoutes';
 
 interface FarmZoneInspectorProps {
   zone: Zone | null;
@@ -197,7 +198,7 @@ export default function FarmZoneInspector({
       <div className="pt-2 flex flex-col gap-2">
         {/* 1. Primary CTA: Xem chi tiết */}
         <Link
-          to={`/zones/${encodeURIComponent(zone.code)}`}
+          to={buildZoneDetailPath(zone.code, zone.farmId)}
           className="w-full h-[44px] min-h-[44px] px-4 rounded-xl bg-[#004489] hover:bg-[#184988] text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition-colors"
         >
           <span className="material-symbols-outlined text-base">visibility</span>

@@ -1,10 +1,11 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useLanguage } from '../../i18n/useLanguage';
 import { t, getLocale } from '../../i18n';
 import { useOverviewContext } from '../../context/OverviewContext';
 import { GROWTH_STAGE_LABELS, type GrowthStage } from '../../types/zone';
 import { formatMetricValue } from '../../utils/metricLabels';
 import { getDataBasisMeta } from '../../utils/dataBasisLabels';
+import { buildZoneDetailPath, parsePositiveFarmId } from '../../utils/zoneRoutes';
 
 export interface AgentIoTContextRailProps {
   zoneCode?: string;
@@ -37,7 +38,10 @@ export default function AgentIoTContextRail({
   isDrawer = false,
 }: AgentIoTContextRailProps) {
   useLanguage();
-  const { data } = useOverviewContext();
+  const { data, selectedFarmId } = useOverviewContext();
+  const { search } = useLocation();
+  const effectiveFarmId =
+    parsePositiveFarmId(new URLSearchParams(search).get('farmId')) ?? selectedFarmId;
 
   const zones = data?.zones ?? [];
   const activeZone = (zoneCode ? zones.find(z => z.code === zoneCode) : null) ?? zones[0];
@@ -341,7 +345,7 @@ export default function AgentIoTContextRail({
       {activeZone?.code && (
         <div className="pt-1 mt-auto shrink-0">
           <Link
-            to={`/zones/${activeZone.code}`}
+            to={buildZoneDetailPath(activeZone.code, effectiveFarmId)}
             className="text-xs text-[#1f5ca9] dark:text-sky-400 font-medium hover:underline flex items-center gap-1.5 justify-center py-2 w-full bg-white dark:bg-surface border border-[#cbd5e1] dark:border-border rounded-lg transition-colors shadow-2xs hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
           >
             <span>{t('Xem chi tiết khu vực')}</span>
