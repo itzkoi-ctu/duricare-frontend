@@ -12,6 +12,7 @@ import ExpertShell from '../components/layout/ExpertShell';
 import { ToastProvider } from '../context/ToastContext';
 
 const DashboardPage = lazy(() => import('../pages/DashboardPage'));
+const CarePlansPage = lazy(() => import('../pages/CarePlansPage'));
 const ZoneDetailPage = lazy(() => import('../pages/ZoneDetailPage'));
 const AlertsPage = lazy(() => import('../pages/AlertsPage'));
 const NotificationSettingsPage = lazy(() => import('../pages/NotificationSettingsPage'));
@@ -103,6 +104,8 @@ export default function AppRoutes() {
             <Route element={<RequireRole roles={['ADMIN', 'OWNER']} />}>
             <Route element={<OverviewProvider><Shell /></OverviewProvider>}>
               <Route path="/" element={<DashboardPage />} />
+              <Route path="/care" element={<CarePlansPage />} />
+              <Route path="/care/plans/:planId" element={<CarePlansPage />} />
               <Route path="/zones/:zoneCode" element={<ZoneDetailPage />} />
               <Route path="/alerts" element={<AlertsPage />} />
               <Route path="/settings/notifications" element={<NotificationSettingsPage />} />

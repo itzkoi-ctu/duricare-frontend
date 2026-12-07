@@ -33,4 +33,6 @@ export const ACTION_TYPE_LABELS: Record<string, { label: string; icon: string }>
   PEST_CONTROL: { label: 'Phòng trừ sâu bệnh', icon: 'pest_control' },
   HARVESTING: { label: 'Thu hoạch', icon: 'agriculture' },
   INSPECTION: { label: 'Kiểm tra', icon: 'search' },
+  CARE_PLAN: { label: 'Lịch chăm sóc', icon: 'event_available' },
+  CARE_PLAN_CORRECTION: { label: 'Cải chính lịch chăm sóc', icon: 'edit_note' },
 };
