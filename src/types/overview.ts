@@ -11,6 +11,13 @@ export interface MetricData {
   targetMin: number | null;
   targetMax: number | null;
   source?: string | null;
+  dataBasis?: DataBasis | null;
+  sourceStreamId?: string | number | null;
+  sourceAssignmentId?: string | number | null;
+  publicProviderLabel?: string | null;
+  publicStreamLabel?: string | null;
+  identityAssurance?: string | null;
+  timeBasis?: string | null;
 }
 
 export interface ZoneMetrics {
@@ -38,6 +45,12 @@ export interface SoilMetricData {
   status: MetricStatus;
   source?: string | null;
   dataBasis?: DataBasis | null;
+  sourceStreamId?: string | number | null;
+  sourceAssignmentId?: string | number | null;
+  publicProviderLabel?: string | null;
+  publicStreamLabel?: string | null;
+  identityAssurance?: string | null;
+  timeBasis?: string | null;
 }
 
 /** Matches backend DTO: ctu.project.duricare.telemetry.service.SoilProfileService.Statistics */

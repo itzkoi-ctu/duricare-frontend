@@ -2,6 +2,7 @@ import { useLanguage } from '../i18n/useLanguage';
 import { t } from '../i18n';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import { useOptionalOverviewContext } from '../context/OverviewContext';
 import type { ZoneOverview, MetricData } from '../types/overview';
 import { GROWTH_STAGE_LABELS, type GrowthStage } from '../types/zone';
 import SoilMoistureSparkline from './SoilMoistureSparkline';
@@ -12,7 +13,8 @@ import {
   formatProvenanceLabel,
   formatTimeHHmm,
 } from '../utils/metricLabels';
-import { formatSoilDisplayUnit, getDataBasisMeta } from '../utils/dataBasisLabels';
+import { formatSoilDisplayUnit, getDataBasisMeta, normalizeDataBasis } from '../utils/dataBasisLabels';
+import { buildAlertsPath, buildZoneDetailPath, parsePositiveFarmId } from '../utils/zoneRoutes';
 
 interface ZoneCardProps {
   zone: ZoneOverview;
@@ -90,8 +92,16 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
   useLanguage();
   const { search } = useLocation();
   const { user } = useAuth();
-  const farmId = Number(new URLSearchParams(search).get('farmId'));
-  const scope = user?.role === 'ADMIN' && Number.isSafeInteger(farmId) && farmId > 0 ? `?farmId=${farmId}` : '';
+  const overview = useOptionalOverviewContext();
+  const urlFarmId = parsePositiveFarmId(new URLSearchParams(search).get('farmId'));
+  const effectiveFarmId =
+    user?.role === 'ADMIN' ? urlFarmId ?? overview?.selectedFarmId ?? null : urlFarmId;
+  const zoneDetailTo = buildZoneDetailPath(zone.code, effectiveFarmId);
+  const alertsTo = buildAlertsPath({
+    zoneCode: zone.code,
+    farmId: effectiveFarmId,
+    zoneParamKey: 'zone',
+  });
   const totalAlerts = zone.alerts.hard + zone.alerts.agentic;
 
   const stageLabel =
@@ -132,6 +142,28 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
   const humStatus = getQualitativeStatus('humidity', humidity);
   const soilStatus = getQualitativeStatus('soilMoisture', soilMoisture);
 
+  const tempBasis = getDataBasisMeta(temperature.dataBasis, t);
+  const humBasis = getDataBasisMeta(humidity.dataBasis, t);
+  const soilBasis = getDataBasisMeta(soilMoisture.dataBasis, t);
+  const showSoilBasis =
+    !isDisconnected &&
+    soilMoisture.status !== 'NO_SIGNAL' &&
+    soilMoisture.status !== 'SENSOR_ERROR' &&
+    soilMoisture.value != null &&
+    normalizeDataBasis(soilMoisture.dataBasis) !== 'UNSPECIFIED';
+  const showTempBasis =
+    !isDisconnected &&
+    temperature.status !== 'NO_SIGNAL' &&
+    temperature.status !== 'SENSOR_ERROR' &&
+    temperature.value != null &&
+    normalizeDataBasis(temperature.dataBasis) !== 'UNSPECIFIED';
+  const showHumBasis =
+    !isDisconnected &&
+    humidity.status !== 'NO_SIGNAL' &&
+    humidity.status !== 'SENSOR_ERROR' &&
+    humidity.value != null &&
+    normalizeDataBasis(humidity.dataBasis) !== 'UNSPECIFIED';
+
   // Status badge styling
   let badgeBorder = 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300';
   let badgeLabel = t('Bình thường');
@@ -166,7 +198,7 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
               <Link
-                to={`/zones/${encodeURIComponent(zone.code)}${scope}`}
+                to={zoneDetailTo}
                 className="text-base font-bold text-text hover:text-[#1F5CA9] dark:hover:text-[#60A5FA] tracking-tight transition-colors"
               >
                 {zone.name} {zone.name.includes(zone.code) ? '' : `· ${zone.code}`}
@@ -239,9 +271,19 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
                 {formatMetricDisplay(soilMoisture, '%', isDisconnected)}
               </div>
             </div>
-            <span className="text-[11px] text-gray pt-1 truncate">
-              {formatTargetBenchmark(soilMoisture)}
-            </span>
+            <div className="pt-1 flex flex-wrap items-center justify-between gap-1.5">
+              <span className="text-[11px] text-gray truncate">
+                {formatTargetBenchmark(soilMoisture)}
+              </span>
+              {showSoilBasis && (
+                <span
+                  data-testid="zonecard-basis-soilMoisture"
+                  className={`${soilBasis.badgeClass} text-[10px] h-[22px] px-1.5`}
+                >
+                  {soilBasis.label}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Tile 2: Nhiệt độ không khí */}
@@ -261,9 +303,19 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
                 {formatMetricDisplay(temperature, '°C', isDisconnected)}
               </div>
             </div>
-            <span className="text-[11px] text-gray pt-1 truncate">
-              {formatTargetBenchmark(temperature)}
-            </span>
+            <div className="pt-1 flex flex-wrap items-center justify-between gap-1.5">
+              <span className="text-[11px] text-gray truncate">
+                {formatTargetBenchmark(temperature)}
+              </span>
+              {showTempBasis && (
+                <span
+                  data-testid="zonecard-basis-temperature"
+                  className={`${tempBasis.badgeClass} text-[10px] h-[22px] px-1.5`}
+                >
+                  {tempBasis.label}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Tile 3: Độ ẩm không khí */}
@@ -283,9 +335,19 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
                 {formatMetricDisplay(humidity, '%', isDisconnected)}
               </div>
             </div>
-            <span className="text-[11px] text-gray pt-1 truncate">
-              {formatTargetBenchmark(humidity)}
-            </span>
+            <div className="pt-1 flex flex-wrap items-center justify-between gap-1.5">
+              <span className="text-[11px] text-gray truncate">
+                {formatTargetBenchmark(humidity)}
+              </span>
+              {showHumBasis && (
+                <span
+                  data-testid="zonecard-basis-humidity"
+                  className={`${humBasis.badgeClass} text-[10px] h-[22px] px-1.5`}
+                >
+                  {humBasis.label}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -395,7 +457,7 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
         <div className="flex items-center gap-2.5">
           {totalAlerts > 0 && (
             <Link
-              to={`/alerts?zone=${encodeURIComponent(zone.code)}${scope ? `&farmId=${farmId}` : ''}`}
+              to={alertsTo}
               className="font-semibold text-amber-700 dark:text-amber-400 hover:underline inline-flex items-center gap-1"
             >
               <span aria-hidden="true" className="material-symbols-outlined text-xs">warning</span>
@@ -404,7 +466,7 @@ export default function ZoneCard({ zone, isSimulatedDisconnected = false }: Zone
           )}
 
           <Link
-            to={`/zones/${encodeURIComponent(zone.code)}${scope}`}
+            to={zoneDetailTo}
             className="px-3.5 py-1.5 bg-[#0072A8] hover:bg-[#005F8C] text-white rounded-lg font-semibold transition-colors inline-flex items-center gap-1.5 shadow-2xs"
           >
             <span>{t('Xem chi tiết')}</span>

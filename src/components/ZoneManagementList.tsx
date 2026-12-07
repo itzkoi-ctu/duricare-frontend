@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { useLanguage } from '../i18n/useLanguage';
 import { GROWTH_STAGE_LABELS } from '../types/zone';
 import type { ZoneManagementListProps } from '../types/zoneManagement';
+import { buildZoneDetailPath } from '../utils/zoneRoutes';
 
 export default function ZoneManagementList({ zones, readOnly = false }: ZoneManagementListProps & { readOnly?: boolean }) {
   useLanguage();
@@ -22,7 +23,7 @@ export default function ZoneManagementList({ zones, readOnly = false }: ZoneMana
           <span aria-hidden="true" className="material-symbols-outlined text-lg">edit</span>{t('Sửa')}
         </Link>
       ) : (
-        <Link aria-label={t('Chi tiết khu vực {0}', [zone.code])} to={`/zones/${encodeURIComponent(zone.code)}`}
+        <Link aria-label={t('Chi tiết khu vực {0}', [zone.code])} to={buildZoneDetailPath(zone.code, zone.farmId)}
           className="col-start-2 row-start-1 row-span-3 md:col-auto md:row-auto md:row-span-1 flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-slate-400">
           <span aria-hidden="true" className="material-symbols-outlined text-lg">visibility</span>{t('Xem')}
         </Link>
