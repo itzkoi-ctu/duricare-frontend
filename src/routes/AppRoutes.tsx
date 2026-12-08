@@ -106,6 +106,8 @@ export default function AppRoutes() {
               <Route path="/" element={<DashboardPage />} />
               <Route path="/care" element={<CarePlansPage />} />
               <Route path="/care/plans/:planId" element={<CarePlansPage />} />
+              <Route path="/care/ai" element={<CarePlansPage />} />
+              <Route path="/care/ai/:proposalId" element={<CarePlansPage />} />
               <Route path="/zones/:zoneCode" element={<ZoneDetailPage />} />
               <Route path="/alerts" element={<AlertsPage />} />
               <Route path="/settings/notifications" element={<NotificationSettingsPage />} />

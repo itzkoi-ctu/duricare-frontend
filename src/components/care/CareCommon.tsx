@@ -199,12 +199,14 @@ export function CareModalDialog({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
+    document.body.classList.add('modal-open');
     const timer = setTimeout(() => {
       closeBtnRef.current?.focus();
     }, 20);
@@ -212,13 +214,39 @@ export function CareModalDialog({
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusable = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (focusable.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first || !dialogRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !dialogRef.current.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       clearTimeout(timer);
       window.removeEventListener('keydown', onKeyDown);
-      previousFocusRef.current?.focus();
+      document.body.classList.remove('modal-open');
+      if (previousFocusRef.current && previousFocusRef.current.isConnected) {
+        previousFocusRef.current.focus();
+      }
     };
   }, [open, onClose]);
 
@@ -231,7 +259,10 @@ export function CareModalDialog({
       aria-modal="true"
       aria-labelledby="ccp-modal-title"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-border bg-surface shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-lg rounded-2xl border border-border bg-surface shadow-xl overflow-hidden max-h-[90vh] flex flex-col"
+      >
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-border">
           <div className="space-y-1">
             <h2 id="ccp-modal-title" className="text-lg font-bold text-text">

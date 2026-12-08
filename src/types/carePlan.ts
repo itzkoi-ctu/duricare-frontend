@@ -72,6 +72,7 @@ export type CareCommandKind =
   | 'SET_PROFILE'
   | 'RECONCILE_CYCLE'
   | 'SAVE_DRAFT'
+  | 'ADOPT_AI_PROPOSAL'
   | 'ACTIVATE_PLAN'
   | 'SUPERSEDE_PLAN'
   | 'CANCEL_PLAN'
@@ -224,6 +225,9 @@ export interface CarePlanSnapshot {
   reservationTotal: NutrientsDecimal;
   ruleRevisionId: string | null;
   ruleArtifactHash?: string | null;
+  aiProposalId?: string | null;
+  aiResultHash?: string | null;
+  aiContext?: Record<string, unknown> | null;
 }
 
 export interface CarePlanHeadRow {
@@ -308,6 +312,20 @@ export interface ReminderPreferenceView {
   deliveryGateEnabled?: boolean;
 }
 
+export interface AiCapabilitySummary {
+  enabled: boolean;
+  contractVersion?: string;
+  workerState?: string;
+  newAdmissionReady?: boolean;
+  maxWindowDays?: string;
+  maxTasks?: string;
+  maxActorJobsPerUtcDay?: string;
+  maxGlobalJobsPerUtcDay?: string;
+  maxConcurrentJobs?: string;
+  proposalTtlSeconds?: string;
+  readbackWhenOff?: boolean;
+}
+
 export interface CapabilitiesView {
   enabled: boolean;
   remindersEnabled: boolean;
@@ -322,6 +340,24 @@ export interface CapabilitiesView {
     lastSent?: number | string;
     [key: string]: unknown;
   };
+  aiProposal?: AiCapabilitySummary;
+}
+
+export interface CareLedgerSummary {
+  cycleId: string;
+  cycleVersion: string;
+  profileRevisionId: string;
+  historyEpoch: string;
+  reconciledEpoch: string;
+  capturedAt?: string | null;
+  semantics?: string;
+  profileHash?: string;
+  status: 'COMPLETE' | 'REVIEW_REQUIRED' | string;
+  reason?: string | null;
+  completedTotal: NutrientsDecimal | null;
+  reservedTotal: NutrientsDecimal | null;
+  reservedByPlan?: Record<string, NutrientsDecimal> | null;
+  ceilingTotal: NutrientsDecimal | null;
 }
 
 export interface CareZoneContext {
@@ -331,6 +367,7 @@ export interface CareZoneContext {
   representativeTreeIsNotCensus: boolean;
   profile: ProfileRevisionRow | null;
   cycle: CycleRow | null;
+  ledger?: CareLedgerSummary | null;
   // Extended ledger summary if supplied by backend/fixture
   completedTotal?: NutrientsDecimal | null;
   reservedTotal?: NutrientsDecimal | null;

@@ -8,6 +8,7 @@ import { clearAllZoneSourceStorageForActor } from '../utils/zoneSourceOperationS
 import { clearImportAiStorageForActor } from '../utils/importAiCas';
 import { clearNotificationIntentStorageForActor } from '../utils/notificationValidation';
 import { clearCarePlanStorageForActor } from '../utils/careRecoveryStorage';
+import { clearCareAiStorageForActor } from '../utils/careAiRecoveryStorage';
 
 export default function useAuthSession(): AuthContextValue {
   const [session, setSession] = useState<LoginResponse | null>(null);
@@ -38,6 +39,7 @@ export default function useAuthSession(): AuthContextValue {
       void clearImportAiStorageForActor(sessionRef.current?.user?.id);
       clearNotificationIntentStorageForActor(sessionRef.current?.user?.id);
       clearCarePlanStorageForActor(sessionRef.current?.user?.id);
+      clearCareAiStorageForActor(sessionRef.current?.user?.id);
       updateSession(null);
       navigate('/login', { replace: true, state: {
         from: location.pathname + location.search + location.hash,
@@ -78,6 +80,7 @@ export default function useAuthSession(): AuthContextValue {
       void clearImportAiStorageForActor(prevId);
       clearNotificationIntentStorageForActor(prevId);
       clearCarePlanStorageForActor(prevId);
+      clearCareAiStorageForActor(prevId);
     }
     updateSession(result);
     return result.user;
@@ -91,6 +94,7 @@ export default function useAuthSession(): AuthContextValue {
     void clearImportAiStorageForActor(current?.user?.id);
     clearNotificationIntentStorageForActor(current?.user?.id);
     clearCarePlanStorageForActor(current?.user?.id);
+    clearCareAiStorageForActor(current?.user?.id);
     updateSession(null);
     navigate('/login', { replace: true, state: null });
   }, [navigate, updateSession]);

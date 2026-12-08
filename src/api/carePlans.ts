@@ -12,6 +12,13 @@ import type {
   ReminderPreferenceView,
   TaskEligibility,
 } from '../types/carePlan';
+import {
+  type CareAiExecutionChainView,
+  type CareAiRuleDetailView,
+  type CareAiView,
+  validateAndParseCareAiView,
+  validateCareAiExecutionChainView,
+} from '../types/careAiProposal';
 import { isValidUuid } from '../utils/carePlanCanonical';
 import { isCanonicalDecimalInt, isValidIsoDate } from '../utils/carePlanDecimal';
 
@@ -100,6 +107,40 @@ export function mapCareErrorCodeToMessage(
       return field
         ? `Dữ liệu đầu vào không hợp lệ ở trường "${field}".`
         : 'Dữ liệu yêu cầu không hợp lệ.';
+    case 'CCPA_DISABLED':
+      return 'Chức năng tạo đề xuất AI mới hiện đang tắt trên hệ thống.';
+    case 'CCPA_SCHEMA_NOT_READY':
+    case 'CCPA_STORE_UNAVAILABLE':
+      return 'Dịch vụ đề xuất AI tạm thời chưa sẵn sàng (503). Giữ nguyên nội dung và mã yêu cầu nếu đã gửi.';
+    case 'CCPA_NEEDS_INPUT':
+      return 'Thiếu dữ liệu đầu vào đã kiểm chứng (hồ sơ nhóm cây, chu kỳ đối soát, dữ liệu đo đạt phương pháp hoặc ngưỡng quy tắc phù hợp).';
+    case 'CCPA_NO_APPROVED_ENVELOPE':
+      return 'Chưa có khung liều lượng được thẩm định tương thích với hồ sơ và thời gian đã chọn.';
+    case 'CCPA_EVIDENCE_UNAVAILABLE':
+      return 'Nguồn tri thức truy xuất không còn hợp lệ hoặc chưa xác minh được xuất xứ.';
+    case 'CCPA_INVALID_OUTPUT':
+      return 'Đầu ra của mô hình AI không khớp cấu trúc quy định. Không có bản nháp hợp lệ nào được tạo.';
+    case 'CCPA_PROVIDER_FAILED':
+      return 'Dịch vụ mô hình AI gặp lỗi kết nối hoặc tạm gián đoạn từ nhà cung cấp. Vui lòng thử yêu cầu mới sau hoặc lập lịch thủ công.';
+    case 'CCPA_PROVIDER_UNKNOWN':
+      return 'Lượt gọi nhà cung cấp AI chưa rõ kết quả. Không tự động gọi lại; hãy kiểm tra trạng thái yêu cầu.';
+    case 'CCPA_VALIDATION_FAILED':
+      return 'Đề xuất AI không đạt kiểm tra liều lượng, ngày dự kiến, khoảng cách giữa các lần hoặc ngân sách chu kỳ.';
+    case 'CCPA_STALE_CONTEXT':
+      return 'Hồ sơ, lịch sử, ngân sách, thời tiết hoặc nguồn tri thức đã thay đổi so với đề xuất. Đã khóa tạo bản nháp.';
+    case 'CCPA_ALREADY_ADOPTED':
+      return 'Đề xuất AI này đã được tiếp nhận thành bản nháp trước đó.';
+    case 'CCPA_EXPIRED':
+      return 'Đề xuất AI đã hết hạn hiệu lực (30 phút) và không thể tiếp nhận thành bản nháp.';
+    case 'CCPA_BUDGET_EXHAUSTED':
+    case 'CCPA_BUSY':
+      return 'Đã đạt giới hạn lượt yêu cầu mới hoặc đang có yêu cầu AI đang xử lý cho tài khoản/nông trại.';
+    case 'CCPA_OPERATION_REUSE':
+      return 'Mã yêu cầu AI (operationId) đã được dùng cho nội dung khác. Không ghi đè yêu cầu cũ.';
+    case 'CCPA_INVALID_REQUEST':
+      return field
+        ? `Yêu cầu đề xuất AI không hợp lệ ở trường "${field}".`
+        : 'Dữ liệu yêu cầu đề xuất AI không hợp lệ.';
     case 'not_found':
       return 'Không tìm thấy bản ghi hoặc biên nhận thao tác trên máy chủ.';
     case 'forbidden':
@@ -276,4 +317,123 @@ export async function getCareOperationReceipt(
     }
   );
   return response.data;
+}
+
+export async function getCareRuleDetail(
+  farmId: string,
+  zoneId: string,
+  ruleRevisionId: string,
+  forDate?: string,
+  signal?: AbortSignal
+): Promise<CareAiRuleDetailView> {
+  if (
+    !isCanonicalDecimalInt(farmId, false) ||
+    !isCanonicalDecimalInt(zoneId, false) ||
+    !isValidUuid(ruleRevisionId)
+  ) {
+    throw new Error('Invalid farmId, zoneId or ruleRevisionId');
+  }
+  const params: Record<string, string> = { farmId, zoneId };
+  if (forDate) {
+    if (!isValidIsoDate(forDate)) {
+      throw new Error('Invalid forDate');
+    }
+    params.forDate = forDate;
+  }
+  const response = await client.get<CareAiRuleDetailView>(
+    `/v2/care/rules/${encodeURIComponent(ruleRevisionId)}`,
+    { params, signal }
+  );
+  return response.data;
+}
+
+export async function getCareTaskExecutions(
+  farmId: string,
+  zoneId: string,
+  taskId: string,
+  signal?: AbortSignal
+): Promise<CareAiExecutionChainView> {
+  if (
+    !isCanonicalDecimalInt(farmId, false) ||
+    !isCanonicalDecimalInt(zoneId, false) ||
+    !isValidUuid(taskId)
+  ) {
+    throw new Error('Invalid farmId, zoneId or taskId');
+  }
+  const response = await client.get<unknown>(
+    `/v2/care/tasks/${encodeURIComponent(taskId)}/executions`,
+    {
+      params: { farmId, zoneId },
+      signal,
+    }
+  );
+  return validateCareAiExecutionChainView(response.data);
+}
+
+export async function admitAiCareProposalRaw(
+  rawBodyJson: string,
+  signal?: AbortSignal
+): Promise<{ view: CareAiView; replay: boolean }> {
+  const response = await client.post<unknown>('/v2/care/ai-proposals', rawBodyJson, {
+    headers: { 'Content-Type': 'application/json' },
+    transformRequest: [(data) => data],
+    timeout: 15000,
+    signal,
+  });
+  return {
+    view: validateAndParseCareAiView(response.data),
+    replay: response.status === 200,
+  };
+}
+
+export async function getAiCareProposal(
+  farmId: string,
+  zoneId: string,
+  proposalId: string,
+  signal?: AbortSignal
+): Promise<CareAiView> {
+  if (
+    !isCanonicalDecimalInt(farmId, false) ||
+    !isCanonicalDecimalInt(zoneId, false) ||
+    !isValidUuid(proposalId)
+  ) {
+    throw new Error('Invalid farmId, zoneId or proposalId');
+  }
+  const response = await client.get<unknown>(
+    `/v2/care/ai-proposals/${encodeURIComponent(proposalId)}`,
+    {
+      params: { farmId, zoneId },
+      signal,
+    }
+  );
+  return validateAndParseCareAiView(response.data);
+}
+
+export async function cancelAiCareProposal(
+  farmId: string,
+  zoneId: string,
+  proposalId: string,
+  expectedVersion: string,
+  signal?: AbortSignal
+): Promise<CareAiView> {
+  if (
+    !isCanonicalDecimalInt(farmId, false) ||
+    !isCanonicalDecimalInt(zoneId, false) ||
+    !isValidUuid(proposalId) ||
+    !isCanonicalDecimalInt(expectedVersion, false)
+  ) {
+    throw new Error('Invalid cancel parameters');
+  }
+  const rawBody = JSON.stringify({ farmId, zoneId, expectedVersion });
+  const response = await client.post<unknown>(
+    `/v2/care/ai-proposals/${encodeURIComponent(proposalId)}/cancel`,
+    rawBody,
+    {
+      headers: { 'Content-Type': 'application/json' },
+      transformRequest: [(data) => data],
+      timeout: 15000,
+      signal,
+    }
+  );
+  return validateAndParseCareAiView(response.data);
 }
