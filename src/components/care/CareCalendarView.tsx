@@ -68,6 +68,8 @@ export function CareCalendarView({
   onOpenProfile,
   onOpenCycle,
   onOpenCreatePlan,
+  onOpenAiPropose,
+  onOpenExecutionChain,
   onOpenCompleteTask,
   onOpenCorrectExecution,
   onRescheduleTask,
@@ -101,6 +103,8 @@ export function CareCalendarView({
   onOpenProfile: () => void;
   onOpenCycle: () => void;
   onOpenCreatePlan: () => void;
+  onOpenAiPropose?: () => void;
+  onOpenExecutionChain?: (task: CareTaskRow) => void;
   onOpenCompleteTask: (task: CareTaskRow) => void;
   onOpenCorrectExecution: (task: CareTaskRow) => void;
   onRescheduleTask: (task: CareTaskRow, newDate: string, reason: string) => Promise<{ ok: boolean }>;
@@ -224,14 +228,28 @@ export function CareCalendarView({
               })}
             </div>
 
-            <button
-              type="button"
-              onClick={onOpenCreatePlan}
-              className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <span>+</span>
-              <span>{t('Tạo kế hoạch')}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenCreatePlan}
+                className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-text text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>+</span>
+                <span>{t('Tạo thủ công')}</span>
+              </button>
+              {onOpenAiPropose && (
+                <button
+                  type="button"
+                  onClick={onOpenAiPropose}
+                  className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span aria-hidden="true" className="material-symbols-outlined text-[18px]">
+                    auto_awesome
+                  </span>
+                  <span>{t('Nhờ AI đề xuất')}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-end gap-4">
@@ -437,7 +455,16 @@ export function CareCalendarView({
               )}
 
               {selectedTask.state === 'COMPLETED' && (
-                <div className="pt-2 border-t border-border flex justify-end">
+                <div className="pt-2 border-t border-border flex flex-wrap justify-end gap-2">
+                  {onOpenExecutionChain && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenExecutionChain(selectedTask)}
+                      className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                    >
+                      {t('Xem chuỗi hiệu chỉnh')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onOpenCorrectExecution(selectedTask)}
@@ -600,13 +627,24 @@ export function CareCalendarView({
                           </p>
                         </div>
                         {item.state === 'COMPLETED' && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenCorrectExecution(item)}
-                            className="min-h-[40px] px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-brand-primary cursor-pointer"
-                          >
-                            {t('Cải chính')}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {onOpenExecutionChain && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenExecutionChain(item)}
+                                className="min-h-[44px] px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                              >
+                                {t('Xem chuỗi hiệu chỉnh')}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onOpenCorrectExecution(item)}
+                              className="min-h-[44px] px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-brand-primary cursor-pointer"
+                            >
+                              {t('Cải chính')}
+                            </button>
+                          </div>
                         )}
                       </article>
                     ))}

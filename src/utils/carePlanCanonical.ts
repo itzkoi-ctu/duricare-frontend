@@ -1,9 +1,48 @@
-import type { CareCommandEnvelope, CareCommandKind } from '../types/carePlan';
-import { isCanonicalDecimalInt } from './carePlanDecimal';
+import type { CareCommandEnvelope, CareCommandKind, CareTaskKind } from '../types/carePlan';
+import type { CareAiAdmissionRequest } from '../types/careAiProposal';
+import {
+  daysBetweenIsoDates,
+  isCanonicalDecimalInt,
+  isValidIsoDate,
+  todayHoChiMinhDate,
+} from './carePlanDecimal';
 
 export const MAX_COMMAND_BYTES = 262144;
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SHA256_LOWER_REGEX = /^[0-9a-f]{64}$/;
+const ALLOWED_AI_KINDS = new Set<CareTaskKind>([
+  'FERTILIZE',
+  'IRRIGATION_CHECK',
+  'INSPECT',
+  'OTHER',
+]);
+
+export function compareUnicodeScalars(a: string, b: string): number {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const ca = a.codePointAt(i) ?? 0;
+    const cb = b.codePointAt(j) ?? 0;
+    if (ca !== cb) return ca < cb ? -1 : 1;
+    i += ca > 0xffff ? 2 : 1;
+    j += cb > 0xffff ? 2 : 1;
+  }
+  if (i < a.length) return 1;
+  if (j < b.length) return -1;
+  return 0;
+}
+
+export function countUnicodeScalars(value: string): number {
+  let count = 0;
+  for (let i = 0; i < value.length; ) {
+    const cp = value.codePointAt(i);
+    if (cp === undefined) break;
+    count += 1;
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return count;
+}
 
 const COMMAND_PAYLOAD_KEYS: Record<CareCommandKind, readonly string[]> = {
   SET_PROFILE: [
@@ -34,6 +73,15 @@ const COMMAND_PAYLOAD_KEYS: Record<CareCommandKind, readonly string[]> = {
     'windowStart',
     'windowEnd',
     'proposedTasks',
+  ],
+  ADOPT_AI_PROPOSAL: [
+    'proposalId',
+    'expectedProposalVersion',
+    'resultHash',
+    'contextHash',
+    'expectedCycleVersion',
+    'planId',
+    'expectedPlanVersion',
   ],
   ACTIVATE_PLAN: [
     'planId',
@@ -203,7 +251,7 @@ export function canonicalJson(node: unknown): string {
   }
   if (typeof node === 'object') {
     const record = node as Record<string, unknown>;
-    const sortedKeys = Object.keys(record).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const sortedKeys = Object.keys(record).sort(compareUnicodeScalars);
     const pairs = sortedKeys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`);
     return `{${pairs.join(',')}}`;
   }
@@ -212,6 +260,14 @@ export function canonicalJson(node: unknown): string {
 
 export function canonicalCommandUtf8(command: CareCommandEnvelope): string {
   return `CCP-CANON-1\n${canonicalJson(command)}`;
+}
+
+export function canonicalAiRequestUtf8(request: CareAiAdmissionRequest): string {
+  return `CCP-AI-REQUEST-1\n${canonicalJson(request)}`;
+}
+
+export function isValidSha256Hex(value: string): boolean {
+  return SHA256_LOWER_REGEX.test(value);
 }
 
 // Pure-JS SHA-256 fallback only when crypto.subtle is unavailable (e.g. non-secure test origin)
@@ -330,4 +386,117 @@ export async function buildSignedCommand(
   const canonicalUtf8 = canonicalCommandUtf8(envelope);
   const requestHash = await sha256HexUtf8(canonicalUtf8);
   return { envelope, canonicalUtf8, requestHash, bodyJson };
+}
+
+export async function buildSignedAiAdmissionRequest(params: {
+  farmId: string;
+  zoneId: string;
+  windowStart: string;
+  windowEnd: string;
+  objective: string;
+  requestedKinds: CareTaskKind[];
+  expectedProfileHash: string;
+  expectedCycleVersion: string;
+  todayIso?: string;
+  existingOperationId?: string;
+}): Promise<{
+  request: CareAiAdmissionRequest;
+  canonicalUtf8: string;
+  requestHash: string;
+  bodyJson: string;
+}> {
+  const {
+    farmId,
+    zoneId,
+    windowStart,
+    windowEnd,
+    objective,
+    requestedKinds,
+    expectedProfileHash,
+    expectedCycleVersion,
+    todayIso = todayHoChiMinhDate(),
+    existingOperationId,
+  } = params;
+
+  if (!isCanonicalDecimalInt(farmId, false) || !isCanonicalDecimalInt(zoneId, false)) {
+    throw new Error('Invalid farmId or zoneId decimal string');
+  }
+  if (!isCanonicalDecimalInt(expectedCycleVersion, false)) {
+    throw new Error('Invalid expectedCycleVersion decimal string');
+  }
+  if (!isValidSha256Hex(expectedProfileHash)) {
+    throw new Error('Invalid expectedProfileHash');
+  }
+  const operationId = (existingOperationId ?? createUuidV4()).toLowerCase();
+  if (!isValidUuid(operationId)) {
+    throw new Error('Invalid operationId UUID');
+  }
+  if (!isValidIsoDate(windowStart) || !isValidIsoDate(windowEnd)) {
+    throw new Error('Invalid windowStart or windowEnd');
+  }
+  if (windowStart < todayIso) {
+    throw new Error('windowStart cannot be in the past');
+  }
+  const spanDays = daysBetweenIsoDates(windowStart, windowEnd);
+  if (!Number.isInteger(spanDays) || spanDays < 0 || spanDays >= 30) {
+    throw new Error('Date window must be 1 to 30 days inclusive');
+  }
+
+  const normalizedObjective = normalizeCareText(objective);
+  // Check ISO controls/unpaired surrogates using validateCareText, allowing up to UTF-16 ceiling first then exact scalar count <= 1000
+  validateCareText(normalizedObjective, 'objective', 2000);
+  const scalarCount = countUnicodeScalars(normalizedObjective);
+  if (scalarCount === 0 || scalarCount > 1000) {
+    throw new Error('Objective must be 1 to 1000 Unicode scalar values');
+  }
+
+  if (!Array.isArray(requestedKinds) || requestedKinds.length === 0 || requestedKinds.length > 4) {
+    throw new Error('requestedKinds must contain 1 to 4 entries');
+  }
+  const seenKinds = new Set<CareTaskKind>();
+  const orderedKinds: CareTaskKind[] = [];
+  for (const k of requestedKinds) {
+    if (!ALLOWED_AI_KINDS.has(k) || seenKinds.has(k)) {
+      throw new Error('requestedKinds must contain unique valid task kinds');
+    }
+    seenKinds.add(k);
+    orderedKinds.push(k);
+  }
+
+  const request: CareAiAdmissionRequest = {
+    schemaVersion: 'CCP-AI-1',
+    operationId,
+    farmId,
+    zoneId,
+    windowStart,
+    windowEnd,
+    objective: normalizedObjective,
+    requestedKinds: orderedKinds,
+    expectedProfileHash,
+    expectedCycleVersion,
+  };
+  assertExactKeys(
+    request,
+    [
+      'schemaVersion',
+      'operationId',
+      'farmId',
+      'zoneId',
+      'windowStart',
+      'windowEnd',
+      'objective',
+      'requestedKinds',
+      'expectedProfileHash',
+      'expectedCycleVersion',
+    ],
+    'CCP-AI-1.request'
+  );
+  assertValidScalars(request);
+  const bodyJson = JSON.stringify(request);
+  if (new TextEncoder().encode(bodyJson).length > MAX_COMMAND_BYTES) {
+    throw new Error('AI admission payload exceeds MAX_COMMAND_BYTES');
+  }
+  const canonicalUtf8 = canonicalAiRequestUtf8(request);
+  const requestHash = await sha256HexUtf8(canonicalUtf8);
+  return { request, canonicalUtf8, requestHash, bodyJson };
 }

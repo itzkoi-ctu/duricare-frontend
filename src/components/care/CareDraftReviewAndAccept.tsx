@@ -45,6 +45,8 @@ export function CareDraftReviewAndAccept({
   onEditDraft,
   onOpenCalendar,
   onSelectStep,
+  onOpenOriginalAiProposal,
+  onRequestNewAiProposal,
 }: {
   planDetail: CarePlanDetail | null;
   replacedPlanDetail?: CarePlanDetail | null;
@@ -57,16 +59,24 @@ export function CareDraftReviewAndAccept({
   serverError: CareApiErrorInfo | null;
   initialUnknownBudget?: boolean;
   initialAcceptedBanner?: boolean;
-  initialModal?: 'supersede' | 'cancel' | null;
+  initialModal?: 'supersede' | 'cancel' | 'activate-confirm' | null;
   onActivatePlan: (planDetail: CarePlanDetail) => Promise<{ ok: boolean }>;
   onSupersedePlan: (oldPlanId: string, newPlanDetail: CarePlanDetail) => Promise<{ ok: boolean }>;
   onCancelPlan: (planId: string, version: string, reason: string) => Promise<{ ok: boolean }>;
   onEditDraft: () => void;
   onOpenCalendar: () => void;
   onSelectStep: (step: StepKey) => void;
+  onOpenOriginalAiProposal?: (proposalId: string) => void;
+  onRequestNewAiProposal?: () => void;
 }) {
   const locale = getLocale();
-  const [reviewedConfirmed, setReviewedConfirmed] = useState(false);
+  const [reviewedConfirmed, setReviewedConfirmed] = useState(
+    initialModal === 'activate-confirm'
+  );
+  const [activateConfirmOpen, setActivateConfirmOpen] = useState(
+    initialModal === 'activate-confirm'
+  );
+  const [activateModalConsent, setActivateModalConsent] = useState(false);
   const [supersedeOpen, setSupersedeOpen] = useState(initialModal === 'supersede');
   const [cancelOpen, setCancelOpen] = useState(initialModal === 'cancel');
   const [cancelReason, setCancelReason] = useState('');
@@ -94,6 +104,7 @@ export function CareDraftReviewAndAccept({
 
   const { head, revision } = planDetail;
   const snap = revision.snapshot;
+  const isAiAdoptedDraft = Boolean(snap.aiProposalId || snap.aiContext);
   const targetCycleId = cycle?.id ?? head.cycle_id;
   const activeOtherPlan =
     activePlans.find(
@@ -153,6 +164,11 @@ export function CareDraftReviewAndAccept({
     if (!canActivate) return;
     if (activeOtherPlan) {
       setSupersedeOpen(true);
+      return;
+    }
+    if (isAiAdoptedDraft) {
+      setActivateModalConsent(false);
+      setActivateConfirmOpen(true);
       return;
     }
     await onActivatePlan(planDetail);
@@ -415,6 +431,8 @@ export function CareDraftReviewAndAccept({
                 { label: 'profileHash', value: snap.profileHash },
                 { label: 'treesHash', value: snap.treesHash },
                 { label: 'contextHistoryEpoch', value: snap.contextHistoryEpoch },
+                { label: 'aiProposalId', value: snap.aiProposalId },
+                { label: 'aiResultHash', value: snap.aiResultHash },
               ]}
             />
           </div>
@@ -468,13 +486,25 @@ export function CareDraftReviewAndAccept({
                   {t('Hủy bản nháp')}
                 </button>
                 <div className="flex flex-wrap gap-3">
-                  <button
-                    type="button"
-                    onClick={onEditDraft}
-                    className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
-                  >
-                    {t('Chỉnh sửa bản nháp')}
-                  </button>
+                  {isAiAdoptedDraft ? (
+                    onRequestNewAiProposal && (
+                      <button
+                        type="button"
+                        onClick={onRequestNewAiProposal}
+                        className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                      >
+                        {t('Nhờ AI đề xuất lại')}
+                      </button>
+                    )
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onEditDraft}
+                      className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                    >
+                      {t('Chỉnh sửa bản nháp')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={!canActivate}
@@ -483,6 +513,8 @@ export function CareDraftReviewAndAccept({
                   >
                     {activeOtherPlan
                       ? t('Thay thế kế hoạch đang hiệu lực')
+                      : isAiAdoptedDraft
+                      ? t('Rà soát và kích hoạt')
                       : t('Xác nhận kích hoạt kế hoạch')}
                   </button>
                 </div>
@@ -540,6 +572,36 @@ export function CareDraftReviewAndAccept({
             </dl>
           </div>
 
+          {isAiAdoptedDraft && (
+            <div className="rounded-2xl border border-border bg-surface p-5 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-text">
+                  {t('Thông tin đã lưu trong bản nháp')}
+                </h3>
+                <CareBadge tone="info">{t('Từ đề xuất AI')}</CareBadge>
+              </div>
+              <p className="text-xs sm:text-sm text-text-secondary leading-relaxed">
+                {t(
+                  'Liều lượng, ngày, tham chiếu nguồn và dấu kiểm tra đã được lưu. Bản nháp không giữ nguyên văn mục tiêu, dữ liệu cảm biến hoặc đoạn nguồn của lượt AI.'
+                )}
+              </p>
+              <p className="text-xs text-text-secondary">
+                {t(
+                  'Chỉ xem lại ngữ cảnh AI khi đề xuất gốc còn được lưu và bạn vẫn có quyền truy cập.'
+                )}
+              </p>
+              {snap.aiProposalId && onOpenOriginalAiProposal && (
+                <button
+                  type="button"
+                  onClick={() => onOpenOriginalAiProposal(snap.aiProposalId!)}
+                  className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-xs sm:text-sm font-semibold text-text cursor-pointer"
+                >
+                  {t('Đọc lại đề xuất AI gốc')}
+                </button>
+              )}
+            </div>
+          )}
+
           <CareNoticeBanner
             tone="info"
             icon="verified"
@@ -550,6 +612,56 @@ export function CareDraftReviewAndAccept({
           />
         </aside>
       </div>
+
+      {/* AI DRAFT ACTIVATE CONFIRM MODAL */}
+      <CareModalDialog
+        open={activateConfirmOpen}
+        title={t('Kích hoạt lịch chăm sóc?')}
+        description={t(
+          'Hệ thống kiểm tra lại bản nháp, nguồn, hồ sơ và ngân sách hiện tại trước khi tạo công việc.'
+        )}
+        onClose={() => setActivateConfirmOpen(false)}
+      >
+        <div className="space-y-4 text-sm text-text-secondary">
+          <div className="rounded-xl border border-dashed border-border p-3 text-xs">
+            {t('{0} công việc · {1} – {2}', [
+              String(snap.tasks.length),
+              formatIsoDateDisplay(snap.windowStart),
+              formatIsoDateDisplay(snap.windowEnd),
+            ])}
+          </div>
+          <p>{t('Không tự bật nhắc Telegram và không gửi lệnh bơm.')}</p>
+          <label className="min-h-[44px] flex items-center gap-2.5 text-sm text-text cursor-pointer">
+            <input
+              type="checkbox"
+              checked={activateModalConsent}
+              onChange={(e) => setActivateModalConsent(e.target.checked)}
+              className="w-5 h-5 accent-brand-primary shrink-0"
+            />
+            <span>{t('Tôi đã kiểm tra và đồng ý kích hoạt lịch này')}</span>
+          </label>
+          <div className="flex flex-wrap justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setActivateConfirmOpen(false)}
+              className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+            >
+              {t('Xem lại')}
+            </button>
+            <button
+              type="button"
+              disabled={!activateModalConsent || isMutating || !canActivate}
+              onClick={async () => {
+                const res = await onActivatePlan(planDetail);
+                if (res.ok) setActivateConfirmOpen(false);
+              }}
+              className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+            >
+              {t('Kích hoạt lịch')}
+            </button>
+          </div>
+        </div>
+      </CareModalDialog>
 
       {/* SUPERSEDE MODAL */}
       <CareModalDialog
