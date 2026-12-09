@@ -433,3 +433,160 @@ export function formatInstantHoChiMinh(instantStr: string | null | undefined): s
   });
   return `${fmt.format(dt).replace(',', ' ·')} UTC+7`;
 }
+
+export interface CareAiCycleWindowDefaults {
+  minStart: string;
+  lastInclusiveCycleDate: string | null;
+  hasValidDatesRemaining: boolean;
+  defaultStart: string;
+  defaultEnd: string;
+}
+
+export type CareAiDateIssue =
+  | 'INVALID_START'
+  | 'INVALID_END'
+  | 'START_IN_PAST'
+  | 'START_BEFORE_CYCLE'
+  | 'START_AFTER_CYCLE_END'
+  | 'END_BEFORE_START'
+  | 'END_AFTER_CYCLE_END'
+  | 'RANGE_TOO_LONG'
+  | 'CYCLE_NO_VALID_DATES';
+
+export interface CareAiDateRangeValidation {
+  valid: boolean;
+  noValidDatesRemaining: boolean;
+  lastInclusiveCycleDate: string | null;
+  minStart: string;
+  startIssue: CareAiDateIssue | null;
+  endIssue: CareAiDateIssue | null;
+  cycleExhausted: boolean;
+}
+
+export function computeCycleAiWindowDefaults(params: {
+  todayIso: string;
+  cycleStartDate?: string | null;
+  cycleEndDate?: string | null;
+}): CareAiCycleWindowDefaults {
+  const { todayIso, cycleStartDate, cycleEndDate } = params;
+  const hasCycleDates = Boolean(
+    cycleStartDate &&
+      cycleEndDate &&
+      isValidIsoDate(cycleStartDate) &&
+      isValidIsoDate(cycleEndDate)
+  );
+  const hasPositiveCycle = Boolean(
+    hasCycleDates && (cycleEndDate as string) > (cycleStartDate as string)
+  );
+  const lastInclusiveCycleDate = hasPositiveCycle
+    ? addDaysIsoDate(cycleEndDate as string, -1)
+    : null;
+  const minStart =
+    hasCycleDates && (cycleStartDate as string) > todayIso
+      ? (cycleStartDate as string)
+      : todayIso;
+
+  if (!hasCycleDates) {
+    return {
+      minStart,
+      lastInclusiveCycleDate: null,
+      hasValidDatesRemaining: true,
+      defaultStart: minStart,
+      defaultEnd: addDaysIsoDate(minStart, 13),
+    };
+  }
+
+  if (!hasPositiveCycle || lastInclusiveCycleDate === null || lastInclusiveCycleDate < minStart) {
+    return {
+      minStart,
+      lastInclusiveCycleDate,
+      hasValidDatesRemaining: false,
+      defaultStart: minStart,
+      defaultEnd: minStart,
+    };
+  }
+
+  const twoWeekEnd = addDaysIsoDate(minStart, 13);
+  return {
+    minStart,
+    lastInclusiveCycleDate,
+    hasValidDatesRemaining: true,
+    defaultStart: minStart,
+    defaultEnd: twoWeekEnd <= lastInclusiveCycleDate ? twoWeekEnd : lastInclusiveCycleDate,
+  };
+}
+
+export function validateCareAiDateRange(params: {
+  windowStart: string;
+  windowEnd: string;
+  todayIso: string;
+  cycleStartDate?: string | null;
+  cycleEndDate?: string | null;
+}): CareAiDateRangeValidation {
+  const { windowStart, windowEnd, todayIso, cycleStartDate, cycleEndDate } = params;
+  const defaults = computeCycleAiWindowDefaults({
+    todayIso,
+    cycleStartDate,
+    cycleEndDate,
+  });
+
+  if (!defaults.hasValidDatesRemaining) {
+    return {
+      valid: false,
+      noValidDatesRemaining: true,
+      lastInclusiveCycleDate: defaults.lastInclusiveCycleDate,
+      minStart: defaults.minStart,
+      startIssue: null,
+      endIssue: null,
+      cycleExhausted: true,
+    };
+  }
+
+  const hasPositiveCycle = Boolean(
+    cycleStartDate &&
+      cycleEndDate &&
+      isValidIsoDate(cycleStartDate) &&
+      isValidIsoDate(cycleEndDate) &&
+      cycleEndDate > cycleStartDate
+  );
+
+  let startIssue: CareAiDateIssue | null = null;
+  let endIssue: CareAiDateIssue | null = null;
+
+  if (!isValidIsoDate(windowStart)) {
+    startIssue = 'INVALID_START';
+  } else if (windowStart < todayIso) {
+    startIssue = 'START_IN_PAST';
+  } else if (hasPositiveCycle && windowStart < (cycleStartDate as string)) {
+    startIssue = 'START_BEFORE_CYCLE';
+  } else if (hasPositiveCycle && windowStart >= (cycleEndDate as string)) {
+    startIssue = 'START_AFTER_CYCLE_END';
+  }
+
+  if (!isValidIsoDate(windowEnd)) {
+    endIssue = 'INVALID_END';
+  } else if (!startIssue) {
+    if (windowEnd < windowStart) {
+      endIssue = 'END_BEFORE_START';
+    } else if (hasPositiveCycle && windowEnd >= (cycleEndDate as string)) {
+      endIssue = 'END_AFTER_CYCLE_END';
+    } else {
+      const span = daysBetweenIsoDates(windowStart, windowEnd);
+      if (span < 0 || span >= 30) {
+        endIssue = 'RANGE_TOO_LONG';
+      }
+    }
+  } else if (hasPositiveCycle && windowEnd >= (cycleEndDate as string)) {
+    endIssue = 'END_AFTER_CYCLE_END';
+  }
+
+  return {
+    valid: startIssue === null && endIssue === null,
+    noValidDatesRemaining: false,
+    lastInclusiveCycleDate: defaults.lastInclusiveCycleDate,
+    minStart: defaults.minStart,
+    startIssue,
+    endIssue,
+    cycleExhausted: false,
+  };
+}

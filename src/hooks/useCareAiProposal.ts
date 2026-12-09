@@ -86,6 +86,9 @@ export function useCareAiProposal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeMutation, setActiveMutation] = useState<CareAiActiveMutation | null>(null);
   const [fixtureScenario, setFixtureScenario] = useState<CareAiFixtureScenario | null>(null);
+  const [proposalRequestedKinds, setProposalRequestedKinds] = useState<
+    Record<string, CareTaskKind[]>
+  >({});
 
   const mountedRef = useRef(true);
   const scopeGenRef = useRef(0);
@@ -180,6 +183,7 @@ export function useCareAiProposal({
     setRuleDetail(null);
     setExecutionChain(null);
     setAiError(null);
+    setProposalRequestedKinds({});
 
     if (fixtureState && FIXTURE_CAPABLE) {
       let active = true;
@@ -231,6 +235,7 @@ export function useCareAiProposal({
     setRuleDetail(null);
     setExecutionChain(null);
     setAiError(null);
+    setProposalRequestedKinds({});
   }, [normalizedUrlProposalId, fixtureState, stopPolling]);
 
   const makeScopeCheck = useCallback(
@@ -613,6 +618,10 @@ export function useCareAiProposal({
 
       let persisted = false;
       let opIdAtStart: string | null = null;
+      let priorRefs: { activeProposalId: string | null; activeDraftPlanId: string | null } = {
+        activeProposalId: null,
+        activeDraftPlanId: null,
+      };
       try {
         const signed = await buildSignedAiAdmissionRequest({
           farmId: farmAtStart,
@@ -628,6 +637,11 @@ export function useCareAiProposal({
         if (isScopeStale()) return { ok: false };
 
         opIdAtStart = signed.request.operationId;
+        const normalizedReqKinds = [...params.requestedKinds];
+        setProposalRequestedKinds((prev) => ({
+          ...prev,
+          [signed.request.operationId.toLowerCase()]: normalizedReqKinds,
+        }));
         const signedMut: CareAiActiveMutation = {
           operationId: signed.request.operationId,
           kind: 'AI_ADMIT',
@@ -651,11 +665,12 @@ export function useCareAiProposal({
           status: 'IN_FLIGHT',
         };
 
+        priorRefs = loadScopedAiState(actorAtStart, farmAtStart, zoneAtStart);
         const saveRes = savePendingCareAiOperation(
           actorAtStart,
           pending,
-          signed.request.operationId,
-          null
+          priorRefs.activeProposalId,
+          priorRefs.activeDraftPlanId
         );
         if (!saveRes.ok) {
           const storageErr: CareApiErrorInfo = {
@@ -709,14 +724,25 @@ export function useCareAiProposal({
         const definiteNoAdmit =
           parsed.status === 400 ||
           parsed.status === 422 ||
+          parsed.status === 429 ||
           parsed.code === 'CCPA_DISABLED' ||
           parsed.code === 'CCPA_BUDGET_EXHAUSTED' ||
           parsed.code === 'CCPA_BUSY' ||
+          parsed.code === 'CCPA_WINDOW_OUTSIDE_CYCLE' ||
           parsed.code === 'CCPA_STALE_CONTEXT';
 
         if (definiteNoAdmit) {
           if (opIdAtStart) {
-            clearPendingCareAiOperationIfMatching(actorAtStart, farmAtStart, zoneAtStart, opIdAtStart);
+            clearPendingCareAiOperationIfMatching(
+              actorAtStart,
+              farmAtStart,
+              zoneAtStart,
+              opIdAtStart,
+              {
+                activeProposalId: priorRefs.activeProposalId,
+                activeDraftPlanId: priorRefs.activeDraftPlanId,
+              }
+            );
             if (pendingRef.current?.operationId === opIdAtStart) {
               pendingRef.current = null;
               setPendingOp(null);
@@ -1638,8 +1664,25 @@ export function useCareAiProposal({
     } catch (err: unknown) {
       if (isScopeStale()) return { ok: false };
       const parsed = parseCareApiError(err);
-      if (parsed.status === 400 || parsed.status === 422 || parsed.code === 'CCPA_DISABLED') {
-        clearPendingCareAiOperationIfMatching(actorAtStart, farmAtStart, zoneAtStart, op.operationId);
+      const definiteNoReplay =
+        parsed.status === 400 ||
+        parsed.status === 422 ||
+        parsed.code === 'CCPA_DISABLED' ||
+        parsed.code === 'CCPA_WINDOW_OUTSIDE_CYCLE' ||
+        (op.kind === 'AI_ADMIT' &&
+          (parsed.status === 429 ||
+            parsed.code === 'CCPA_BUDGET_EXHAUSTED' ||
+            parsed.code === 'CCPA_BUSY'));
+      if (definiteNoReplay) {
+        clearPendingCareAiOperationIfMatching(
+          actorAtStart,
+          farmAtStart,
+          zoneAtStart,
+          op.operationId,
+          op.kind === 'AI_ADMIT'
+            ? { activeProposalId: null, activeDraftPlanId: null }
+            : undefined
+        );
         if (pendingRef.current?.operationId === op.operationId) {
           pendingRef.current = null;
           setPendingOp(null);
@@ -1749,6 +1792,7 @@ export function useCareAiProposal({
     setRuleDetail(null);
     setExecutionChain(null);
     setAiError(null);
+    setProposalRequestedKinds({});
     saveActiveAiReferences(actorId, farmId, zoneId, {
       activeProposalId: null,
       activeDraftPlanId: null,
@@ -2075,8 +2119,34 @@ export function useCareAiProposal({
       ? null
       : loadScopedAiState(actorId, farmId, zoneId).activeProposalId);
 
+  const activeProposalRequestedKinds: CareTaskKind[] | null = (() => {
+    if (!proposal) return null;
+    const mapped = proposalRequestedKinds[proposal.proposalId.toLowerCase()];
+    if (mapped) return mapped;
+    if (
+      pendingOp?.kind === 'AI_ADMIT' &&
+      pendingOp.proposalId?.toLowerCase() === proposal.proposalId.toLowerCase() &&
+      pendingOp.canonicalBodyJson
+    ) {
+      try {
+        const parsedBody = JSON.parse(pendingOp.canonicalBodyJson) as {
+          requestedKinds?: unknown;
+        };
+        if (Array.isArray(parsedBody.requestedKinds)) {
+          return parsedBody.requestedKinds.filter(
+            (item): item is CareTaskKind => typeof item === 'string'
+          );
+        }
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  })();
+
   return {
     proposal,
+    activeProposalRequestedKinds,
     pendingOp,
     knownProposalId,
     historicalReceipt,

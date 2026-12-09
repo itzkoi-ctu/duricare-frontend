@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { t } from '../../../i18n';
 import type {
   CapabilitiesView,
@@ -10,9 +10,11 @@ import type { CareAiActiveMutation, CareAiView } from '../../../types/careAiProp
 import { countUnicodeScalars, normalizeCareText, validateCareText } from '../../../utils/carePlanCanonical';
 import {
   addDaysIsoDate,
-  daysBetweenIsoDates,
+  computeCycleAiWindowDefaults,
+  formatIsoDateDisplay,
   isValidIsoDate,
   todayHoChiMinhDate,
+  validateCareAiDateRange,
 } from '../../../utils/carePlanDecimal';
 import { CareBadge, CareNoticeBanner } from '../CareCommon';
 import { CareAiInputBasisContent, CareAiStepRibbon } from './CareAiCommon';
@@ -67,14 +69,16 @@ export function CareAiRequestPanel({
   onGoProfile: () => void;
   onGoCycle: () => void;
 }) {
+  const fromDateInputRef = useRef<HTMLInputElement | null>(null);
   const todayIso = initialStartDate ?? todayHoChiMinhDate();
   const [objective, setObjective] = useState(
     t('Lập kế hoạch chăm sóc cho nhóm cây kiến thiết cơ bản trong hai tuần.')
   );
-  const [windowStart, setWindowStart] = useState(initialStartDate ?? todayIso);
-  const [windowEnd, setWindowEnd] = useState(
-    initialEndDate ??
-      (initialInvalid ? addDaysIsoDate(todayIso, 31) : addDaysIsoDate(todayIso, 13))
+  const [windowStartOverride, setWindowStartOverride] = useState<string | null>(
+    initialStartDate ?? null
+  );
+  const [windowEndOverride, setWindowEndOverride] = useState<string | null>(
+    initialEndDate ?? (initialInvalid ? addDaysIsoDate(todayIso, 31) : null)
   );
   const [selectedKinds, setSelectedKinds] = useState<CareTaskKind[]>([
     'FERTILIZE',
@@ -168,6 +172,62 @@ export function CareAiRequestPanel({
   const cycleUnreconciled = Boolean(
     context?.cycle && context.cycle.history_epoch !== context.cycle.reconciled_epoch
   );
+  const cycleStartDate = context?.cycle?.start_date ?? null;
+  const cycleEndDate = context?.cycle?.end_date ?? null;
+  const cycleDefaults = computeCycleAiWindowDefaults({
+    todayIso,
+    cycleStartDate,
+    cycleEndDate,
+  });
+  const windowStart = windowStartOverride ?? cycleDefaults.defaultStart;
+  const windowEnd = windowEndOverride ?? cycleDefaults.defaultEnd;
+  const dateValidation = validateCareAiDateRange({
+    windowStart,
+    windowEnd,
+    todayIso,
+    cycleStartDate,
+    cycleEndDate,
+  });
+
+  const startFieldError = (() => {
+    switch (dateValidation.startIssue) {
+      case 'INVALID_START':
+        return t('Ngày bắt đầu không hợp lệ.');
+      case 'START_IN_PAST':
+        return t('Ngày bắt đầu không được ở quá khứ.');
+      case 'START_BEFORE_CYCLE':
+        return t('Từ ngày phải từ ngày bắt đầu chu kỳ ({0}) trở đi.', [
+          formatIsoDateDisplay(cycleStartDate),
+        ]);
+      case 'START_AFTER_CYCLE_END':
+        return t('Từ ngày phải trước ngày kết thúc chu kỳ (áp dụng đến hết {0}).', [
+          formatIsoDateDisplay(dateValidation.lastInclusiveCycleDate),
+        ]);
+      default:
+        return null;
+    }
+  })();
+
+  const endFieldError = (() => {
+    switch (dateValidation.endIssue) {
+      case 'INVALID_END':
+        return t('Ngày kết thúc không hợp lệ.');
+      case 'END_BEFORE_START':
+        return t('Đến ngày phải bằng hoặc sau Từ ngày.');
+      case 'END_AFTER_CYCLE_END':
+        return t('Đến ngày phải trước ngày kết thúc chu kỳ (áp dụng đến hết {0}).', [
+          formatIsoDateDisplay(dateValidation.lastInclusiveCycleDate),
+        ]);
+      case 'RANGE_TOO_LONG':
+        return t('Chọn khoảng không quá 30 ngày (tối thiểu 1 ngày, theo giờ UTC+7).');
+      default:
+        return null;
+    }
+  })();
+
+  const cycleReadyForAi = !profileMissing && !cycleMissing && !cycleUnreconciled;
+  const noValidCycleDaysRemaining =
+    cycleReadyForAi && dateValidation.noValidDatesRemaining;
 
   const normalizedObjective = normalizeCareText(objective);
   const scalarCount = countUnicodeScalars(normalizedObjective);
@@ -190,17 +250,22 @@ export function CareAiRequestPanel({
       return;
     }
 
-    if (!isValidIsoDate(windowStart) || !isValidIsoDate(windowEnd)) {
-      setValidationError(t('Ngày bắt đầu hoặc kết thúc không hợp lệ.'));
+    if (noValidCycleDaysRemaining) {
+      setValidationError(
+        t(
+          'Chu kỳ hiện tại không còn ngày hợp lệ từ hôm nay ({0}). Vui lòng đối soát hoặc mở chu kỳ chăm sóc mới.',
+          [formatIsoDateDisplay(todayIso)]
+        )
+      );
       return;
     }
-    if (windowStart < todayIso) {
-      setValidationError(t('Ngày bắt đầu không được ở quá khứ.'));
-      return;
-    }
-    const span = daysBetweenIsoDates(windowStart, windowEnd);
-    if (span < 0 || span >= 30) {
-      setValidationError(t('Chọn khoảng không quá 30 ngày (tối thiểu 1 ngày, theo giờ UTC+7).'));
+
+    if (!dateValidation.valid) {
+      setValidationError(
+        startFieldError ??
+          endFieldError ??
+          t('Khoảng ngày yêu cầu chưa hợp lệ với chu kỳ hiện tại.')
+      );
       return;
     }
     if (scalarCount === 0 || scalarCount > 1000) {
@@ -265,6 +330,32 @@ export function CareAiRequestPanel({
         </CareNoticeBanner>
       )}
 
+      {noValidCycleDaysRemaining && (
+        <CareNoticeBanner
+          tone="warning"
+          role="alert"
+          icon="event_busy"
+          title={t('Chu kỳ hiện tại không còn ngày hợp lệ để lập đề xuất AI')}
+          description={t(
+            'Chu kỳ áp dụng đến hết {0}, không còn ngày hợp lệ từ hôm nay ({1}). Vui lòng đối soát hoặc mở chu kỳ chăm sóc phù hợp trước khi gửi yêu cầu.',
+            [
+              formatIsoDateDisplay(dateValidation.lastInclusiveCycleDate),
+              formatIsoDateDisplay(todayIso),
+            ]
+          )}
+        >
+          <div className="flex flex-wrap gap-2 mt-1">
+            <button
+              type="button"
+              onClick={onGoCycle}
+              className="min-h-[44px] px-4 rounded-lg bg-brand-primary text-white text-xs sm:text-sm font-semibold cursor-pointer"
+            >
+              {t('Đối soát / mở chu kỳ')}
+            </button>
+          </div>
+        </CareNoticeBanner>
+      )}
+
       {serverError && (
         <CareNoticeBanner
           tone="error"
@@ -272,7 +363,33 @@ export function CareAiRequestPanel({
           icon="error"
           title={t('Không thể gửi yêu cầu AI')}
           description={serverError.message}
-        />
+        >
+          {serverError.code === 'CCPA_WINDOW_OUTSIDE_CYCLE' ? (
+            <div className="flex flex-wrap gap-2 mt-1">
+              <button
+                type="button"
+                onClick={() => fromDateInputRef.current?.focus()}
+                className="min-h-[44px] px-4 rounded-lg bg-brand-primary text-white text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                {t('Sửa yêu cầu')}
+              </button>
+            </div>
+          ) : (serverError.code === 'CCPA_BUDGET_EXHAUSTED' ||
+              serverError.code === 'CCPA_BUSY' ||
+              serverError.status === 429) &&
+            existingUnexpiredProposal &&
+            onOpenExistingProposal ? (
+            <div className="flex flex-wrap gap-2 mt-1">
+              <button
+                type="button"
+                onClick={onOpenExistingProposal}
+                className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-xs sm:text-sm font-semibold text-text cursor-pointer"
+              >
+                {t('Mở đề xuất còn hạn')}
+              </button>
+            </div>
+          ) : null}
+        </CareNoticeBanner>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-5" noValidate>
@@ -312,16 +429,27 @@ export function CareAiRequestPanel({
                   {t('Từ ngày')}
                 </label>
                 <input
+                  ref={fromDateInputRef}
                   id="ai-from-date"
                   type="date"
                   value={windowStart}
-                  min={todayIso}
+                  min={dateValidation.minStart}
+                  max={dateValidation.lastInclusiveCycleDate ?? undefined}
+                  aria-invalid={Boolean(startFieldError)}
+                  aria-describedby={startFieldError ? 'ai-from-date-error' : undefined}
                   onChange={(e) => {
-                    setWindowStart(e.target.value);
+                    setWindowStartOverride(e.target.value);
                     setValidationError(null);
                   }}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-border bg-surface text-[16px] sm:text-sm text-text"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border bg-surface text-[16px] sm:text-sm text-text ${
+                    startFieldError ? 'border-status-error' : 'border-border'
+                  }`}
                 />
+                {startFieldError && (
+                  <p id="ai-from-date-error" role="alert" className="text-xs font-medium text-status-error">
+                    {startFieldError}
+                  </p>
+                )}
               </div>
               <div className="space-y-1">
                 <label htmlFor="ai-to-date" className="block text-sm font-semibold text-text">
@@ -331,19 +459,40 @@ export function CareAiRequestPanel({
                   id="ai-to-date"
                   type="date"
                   value={windowEnd}
-                  min={windowStart || todayIso}
+                  min={
+                    windowStart && isValidIsoDate(windowStart) && windowStart >= dateValidation.minStart
+                      ? windowStart
+                      : dateValidation.minStart
+                  }
+                  max={dateValidation.lastInclusiveCycleDate ?? undefined}
+                  aria-invalid={Boolean(endFieldError)}
+                  aria-describedby={endFieldError ? 'ai-to-date-error' : undefined}
                   onChange={(e) => {
-                    setWindowEnd(e.target.value);
+                    setWindowEndOverride(e.target.value);
                     setValidationError(null);
                   }}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-border bg-surface text-[16px] sm:text-sm text-text"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border bg-surface text-[16px] sm:text-sm text-text ${
+                    endFieldError ? 'border-status-error' : 'border-border'
+                  }`}
                 />
+                {endFieldError && (
+                  <p id="ai-to-date-error" role="alert" className="text-xs font-medium text-status-error">
+                    {endFieldError}
+                  </p>
+                )}
               </div>
             </div>
 
-            <p className="text-xs text-text-secondary">
-              {t('Ngày theo giờ Việt Nam (UTC+7), bao gồm cả hai ngày.')}
-            </p>
+            <div className="space-y-1 text-xs text-text-secondary">
+              {dateValidation.lastInclusiveCycleDate && (
+                <p data-testid="ai-cycle-last-date" className="font-medium text-text">
+                  {t('Chu kỳ áp dụng đến hết {0}', [
+                    formatIsoDateDisplay(dateValidation.lastInclusiveCycleDate),
+                  ])}
+                </p>
+              )}
+              <p>{t('Ngày theo giờ Việt Nam (UTC+7), bao gồm cả hai ngày.')}</p>
+            </div>
 
             {validationError && (
               <CareNoticeBanner
@@ -377,11 +526,21 @@ export function CareAiRequestPanel({
               </div>
             </fieldset>
 
-            <p className="text-xs text-text-secondary">
-              {t(
-                'Một yêu cầu mới có thể sử dụng dịch vụ AI. Tải lại trạng thái của yêu cầu cũ không tạo lượt gọi mới.'
+            <div className="space-y-1 text-xs text-text-secondary">
+              <p>
+                {t(
+                  'Một yêu cầu mới có thể sử dụng dịch vụ AI. Tải lại trạng thái của yêu cầu cũ không tạo lượt gọi mới.'
+                )}
+              </p>
+              {aiCaps?.maxActorJobsPerUtcDay && (
+                <p data-testid="ai-utc-quota-note">
+                  {t(
+                    'Giới hạn mỗi tài khoản tối đa {0} lượt yêu cầu AI mới mỗi ngày theo giờ UTC (cùng giới hạn toàn hệ thống và chỉ một yêu cầu xử lý đồng thời).',
+                    [aiCaps.maxActorJobsPerUtcDay]
+                  )}
+                </p>
               )}
-            </p>
+            </div>
           </section>
 
           <div className="space-y-4">
@@ -435,7 +594,15 @@ export function CareAiRequestPanel({
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting || !aiReady || profileMissing || cycleMissing || cycleUnreconciled}
+                disabled={
+                  isSubmitting ||
+                  !aiReady ||
+                  profileMissing ||
+                  cycleMissing ||
+                  cycleUnreconciled ||
+                  noValidCycleDaysRemaining ||
+                  !dateValidation.valid
+                }
                 className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {isSubmitting && activeMutation?.kind === 'AI_ADMIT'

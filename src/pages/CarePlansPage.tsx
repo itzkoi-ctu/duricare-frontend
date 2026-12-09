@@ -1013,6 +1013,7 @@ export default function CarePlansPage() {
               />
             ) : !isRecoveryScreen && section === 'ai-request' ? (
               <CareAiRequestPanel
+                key={`${resolvedFarmId ?? ''}:${resolvedZoneId ?? ''}:${aiFixtureState ?? ''}`}
                 capabilities={activeCapabilities}
                 context={activeContext}
                 existingUnexpiredProposal={
@@ -1032,8 +1033,14 @@ export default function CarePlansPage() {
                     setSection('ai-review');
                   } else if (res.uncertain || (res.conflict && aiWorkspace.pendingOp?.status === 'CONFLICT')) {
                     setSection('ai-recovery');
-                  } else if (res.error?.code === 'CCPA_STALE_CONTEXT' || res.error?.code === 'CCPA_BUDGET_EXHAUSTED' || res.error?.code === 'CCPA_BUSY') {
-                    // Reload fresh context on stale error cleanly while keeping error visible
+                  } else if (
+                    res.error?.code === 'CCPA_STALE_CONTEXT' ||
+                    res.error?.code === 'CCPA_BUDGET_EXHAUSTED' ||
+                    res.error?.code === 'CCPA_BUSY' ||
+                    res.error?.code === 'CCPA_WINDOW_OUTSIDE_CYCLE' ||
+                    res.error?.status === 429
+                  ) {
+                    // Reload fresh context on cycle/quota rejection cleanly while keeping error visible
                     void workspace.loadWorkspace({ background: true });
                   }
                 }}
@@ -1108,6 +1115,7 @@ export default function CarePlansPage() {
                 <CareAiProposalReviewPanel
                   key={`${aiWorkspace.proposal.proposalId}:${aiWorkspace.proposal.state}:${aiFixtureState ?? ''}`}
                   proposal={aiWorkspace.proposal}
+                  requestedKinds={aiWorkspace.activeProposalRequestedKinds}
                   capabilities={activeCapabilities}
                   ledger={activeLedger}
                   rules={activeRules}

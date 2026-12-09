@@ -134,7 +134,9 @@ export function mapCareErrorCodeToMessage(
       return 'Đề xuất AI đã hết hạn hiệu lực (30 phút) và không thể tiếp nhận thành bản nháp.';
     case 'CCPA_BUDGET_EXHAUSTED':
     case 'CCPA_BUSY':
-      return 'Đã đạt giới hạn lượt yêu cầu mới hoặc đang có yêu cầu AI đang xử lý cho tài khoản/nông trại.';
+      return 'Đã đạt giới hạn lượt yêu cầu AI trong ngày (UTC) hoặc đang có yêu cầu AI khác đang xử lý cho tài khoản/nông trại. Bạn vẫn mở lại được đề xuất đã có.';
+    case 'CCPA_WINDOW_OUTSIDE_CYCLE':
+      return 'Khoảng ngày yêu cầu nằm ngoài chu kỳ chăm sóc hiện tại (ngày kết thúc chu kỳ là mốc loại trừ). Vui lòng chỉnh lại Từ ngày / Đến ngày hoặc đối soát chu kỳ mới.';
     case 'CCPA_OPERATION_REUSE':
       return 'Mã yêu cầu AI (operationId) đã được dùng cho nội dung khác. Không ghi đè yêu cầu cũ.';
     case 'CCPA_INVALID_REQUEST':
@@ -150,6 +152,9 @@ export function mapCareErrorCodeToMessage(
     default:
       if (status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
       if (status === 403) return 'Bạn không có quyền thực hiện thao tác này.';
+      if (status === 422) return 'Yêu cầu chưa đáp ứng điều kiện chu kỳ hoặc dữ liệu đầu vào (422).';
+      if (status === 429)
+        return 'Đã đạt giới hạn lượt yêu cầu AI trong ngày (UTC) hoặc đang có yêu cầu AI đang xử lý (429).';
       if (status === 503) return 'Hệ thống tạm thời gián đoạn (503). Vui lòng thử lại sau.';
       return 'Không thể hoàn tất yêu cầu. Vui lòng kiểm tra kết nối và thử lại.';
   }
