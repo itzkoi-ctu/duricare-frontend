@@ -5,6 +5,7 @@ import type {
   CareApiErrorInfo,
   CareLedgerSummary,
   CareRuleSummary,
+  CareTaskKind,
   OperationReceipt,
 } from '../../../types/carePlan';
 import {
@@ -36,6 +37,7 @@ export function CareAiProposalReviewPanel({
   ledger,
   rules,
   historicalReceipt,
+  requestedKinds = null,
   isLoadingProposal = false,
   isSubmitting = false,
   activeMutation = null,
@@ -62,6 +64,7 @@ export function CareAiProposalReviewPanel({
   ledger: CareLedgerSummary | null;
   rules: CareRuleSummary[];
   historicalReceipt?: OperationReceipt | null;
+  requestedKinds?: CareTaskKind[] | null;
   isLoadingProposal?: boolean;
   isSubmitting?: boolean;
   activeMutation?: CareAiActiveMutation | null;
@@ -374,6 +377,23 @@ export function CareAiProposalReviewPanel({
       onCta: () => void;
     };
 
+    const missingInputsList =
+      proposal.result?.missingInputs?.length
+        ? proposal.result.missingInputs
+        : proposal.result?.candidate?.missingInputs ?? [];
+
+    const hasDoseMissingInputs = missingInputsList.some((item) =>
+      /NPK|CALIBRAT|ENVELOPE|DOSE|NUTRIENT|LEDGER|SOIL/i.test(item)
+    );
+    const explicitlyNonFertilize = Boolean(
+      requestedKinds && requestedKinds.length > 0 && !requestedKinds.includes('FERTILIZE')
+    );
+    const explicitlyFertilize = Boolean(
+      requestedKinds?.includes('FERTILIZE') ||
+        proposal.result?.normalizedDraft?.numeric === true ||
+        hasDoseMissingInputs
+    );
+
     const cfg: ErrorConfig = (() => {
       if (isStaleConflict) {
         return {
@@ -401,6 +421,30 @@ export function CareAiProposalReviewPanel({
       }
       switch (proposal.state) {
         case 'NEEDS_INPUT':
+          if (proposal.safeErrorCode === 'CCPA_WINDOW_OUTSIDE_CYCLE') {
+            return {
+              title: t('Khoảng ngày yêu cầu nằm ngoài chu kỳ chăm sóc'),
+              body: t(
+                'Khoảng ngày đã gửi không khớp với chu kỳ chăm sóc (ngày kết thúc chu kỳ là mốc loại trừ). Vui lòng chỉnh lại Từ ngày / Đến ngày trước khi gửi lại.'
+              ),
+              tone: 'warning',
+              code: 'CCPA_WINDOW_OUTSIDE_CYCLE',
+              ctaLabel: t('Chỉnh sửa ngày yêu cầu'),
+              onCta: onBackToRequest,
+            };
+          }
+          if (explicitlyNonFertilize || !explicitlyFertilize) {
+            return {
+              title: t('Chưa đủ dữ liệu nền hoặc điều kiện hợp lệ để lập đề xuất'),
+              body: t(
+                'Hệ thống chưa ghi nhận đủ dữ liệu đầu vào hoặc ngữ cảnh cần thiết cho yêu cầu hiện tại (hồ sơ khu vực, chu kỳ đối soát, khoảng ngày hoặc thông tin nền). Chưa tạo bản nháp mới.'
+              ),
+              tone: 'warning',
+              code: proposal.safeErrorCode ?? 'CCPA_NEEDS_INPUT',
+              ctaLabel: t('Xem lại yêu cầu'),
+              onCta: onBackToRequest,
+            };
+          }
           return {
             title: t('Chưa đủ dữ liệu để đề xuất liều'),
             body: t(
@@ -501,11 +545,6 @@ export function CareAiProposalReviewPanel({
           };
       }
     })();
-
-    const missingInputsList =
-      proposal.result?.missingInputs?.length
-        ? proposal.result.missingInputs
-        : proposal.result?.candidate?.missingInputs ?? [];
 
     return (
       <div className="space-y-4">
