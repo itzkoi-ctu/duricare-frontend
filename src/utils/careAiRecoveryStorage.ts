@@ -289,12 +289,18 @@ export function updatePendingCareAiOperationIfMatching(
 ): PendingCareAiOperation | null {
   if (!actorId || !farmId || !zoneId) return null;
   try {
-    const existing = loadScopedAiState(actorId, farmId, zoneId).pendingOp;
+    const existingState = loadScopedAiState(actorId, farmId, zoneId);
+    const existing = existingState.pendingOp;
     if (!existing || existing.operationId.toLowerCase() !== expectedOperationId.toLowerCase()) {
       return null;
     }
     const nextOp = updater(existing);
-    const saveRes = savePendingCareAiOperation(actorId, nextOp);
+    const saveRes = savePendingCareAiOperation(
+      actorId,
+      nextOp,
+      existingState.activeProposalId,
+      existingState.activeDraftPlanId
+    );
     return saveRes.ok ? nextOp : null;
   } catch {
     return null;
