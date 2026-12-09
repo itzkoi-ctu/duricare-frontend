@@ -394,6 +394,11 @@ export function CareAiProposalReviewPanel({
         hasDoseMissingInputs
     );
 
+    const isServiceFailure =
+      proposal.safeErrorCode === 'CCPA_SCHEMA_NOT_READY' &&
+      proposal.state !== 'EXPIRED' &&
+      proposal.state !== 'CANCELLED';
+
     const cfg: ErrorConfig = (() => {
       if (isStaleConflict) {
         return {
@@ -417,6 +422,16 @@ export function CareAiProposalReviewPanel({
           code: aiError?.code ?? 'CCPA_BUDGET_EXHAUSTED',
           ctaLabel: t('Về lịch chăm sóc'),
           onCta: onBackToCalendar,
+        };
+      }
+      if (isServiceFailure) {
+        return {
+          title: t('Chưa thể hoàn tất kiểm tra đề xuất'),
+          body: t('Dịch vụ gặp sự cố khi kiểm tra hoặc lưu đề xuất. Chưa tạo lịch mới.'),
+          tone: 'warning',
+          code: 'CCPA_SCHEMA_NOT_READY',
+          ctaLabel: t('Xem lại yêu cầu'),
+          onCta: onBackToRequest,
         };
       }
       switch (proposal.state) {
@@ -556,7 +571,7 @@ export function CareAiProposalReviewPanel({
           <h2 className="text-xl font-bold text-text">{cfg.title}</h2>
           <p className="text-sm text-text-secondary">{cfg.body}</p>
 
-          {missingInputsList.length > 0 && (
+          {!isServiceFailure && missingInputsList.length > 0 && (
             <div className="rounded-xl border border-border bg-bg/40 p-3.5 space-y-1.5">
               <p className="text-xs font-bold text-text">{t('Dữ liệu hệ thống ghi nhận còn thiếu:')}</p>
               <ul className="list-disc pl-5 text-xs text-text-secondary space-y-1">
@@ -597,6 +612,15 @@ export function CareAiProposalReviewPanel({
                 className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
               >
                 {t('Chỉ yêu cầu kiểm tra')}
+              </button>
+            )}
+            {isServiceFailure && (
+              <button
+                type="button"
+                onClick={onBackToCalendar}
+                className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+              >
+                {t('Về lịch chăm sóc')}
               </button>
             )}
           </div>

@@ -37,6 +37,7 @@ export function CareAiRequestPanel({
   initialInvalid = false,
   initialStartDate,
   initialEndDate,
+  initialDraft = null,
   onSubmitRequest,
   onOpenExistingProposal,
   onGoManualPlan,
@@ -54,6 +55,12 @@ export function CareAiRequestPanel({
   initialInvalid?: boolean;
   initialStartDate?: string;
   initialEndDate?: string;
+  initialDraft?: {
+    objective: string;
+    windowStart: string;
+    windowEnd: string;
+    requestedKinds: CareTaskKind[];
+  } | null;
   onSubmitRequest: (params: {
     windowStart: string;
     windowEnd: string;
@@ -72,19 +79,22 @@ export function CareAiRequestPanel({
   const fromDateInputRef = useRef<HTMLInputElement | null>(null);
   const todayIso = initialStartDate ?? todayHoChiMinhDate();
   const [objective, setObjective] = useState(
-    t('Lập kế hoạch chăm sóc cho nhóm cây kiến thiết cơ bản trong hai tuần.')
+    initialDraft?.objective ??
+      t('Lập kế hoạch chăm sóc cho nhóm cây kiến thiết cơ bản trong hai tuần.')
   );
   const [windowStartOverride, setWindowStartOverride] = useState<string | null>(
-    initialStartDate ?? null
+    initialStartDate ?? initialDraft?.windowStart ?? null
   );
   const [windowEndOverride, setWindowEndOverride] = useState<string | null>(
-    initialEndDate ?? (initialInvalid ? addDaysIsoDate(todayIso, 31) : null)
+    initialEndDate ??
+      initialDraft?.windowEnd ??
+      (initialInvalid ? addDaysIsoDate(todayIso, 31) : null)
   );
-  const [selectedKinds, setSelectedKinds] = useState<CareTaskKind[]>([
-    'FERTILIZE',
-    'IRRIGATION_CHECK',
-    'INSPECT',
-  ]);
+  const [selectedKinds, setSelectedKinds] = useState<CareTaskKind[]>(
+    initialDraft?.requestedKinds?.length
+      ? [...initialDraft.requestedKinds]
+      : ['FERTILIZE', 'IRRIGATION_CHECK', 'INSPECT']
+  );
   const [validationError, setValidationError] = useState<string | null>(
     initialInvalid
       ? t('Chọn khoảng không quá 30 ngày. Ngày bắt đầu không được ở quá khứ.')
@@ -358,12 +368,32 @@ export function CareAiRequestPanel({
 
       {serverError && (
         <CareNoticeBanner
-          tone="error"
+          tone={serverError.code === 'CCPA_SCHEMA_NOT_READY' ? 'warning' : 'error'}
           role="alert"
-          icon="error"
-          title={t('Không thể gửi yêu cầu AI')}
+          icon={serverError.code === 'CCPA_SCHEMA_NOT_READY' ? 'warning' : 'error'}
+          title={
+            serverError.code === 'CCPA_SCHEMA_NOT_READY'
+              ? t('Chưa thể hoàn tất kiểm tra đề xuất')
+              : t('Không thể gửi yêu cầu AI')
+          }
           description={serverError.message}
         >
+          {serverError.code === 'CCPA_SCHEMA_NOT_READY' && (
+            <details className="mt-2 rounded-xl border border-border bg-bg/60 dark:bg-bg/30 px-4 py-2 text-xs">
+              <summary className="cursor-pointer font-semibold text-text select-none min-h-[44px] flex items-center justify-between gap-2 list-none">
+                <span>{t('Chi tiết hỗ trợ')}</span>
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-text-secondary">
+                  expand_more
+                </span>
+              </summary>
+              <div className="mt-2 pt-2 border-t border-border/70 font-mono text-[11px] text-text-secondary space-y-1">
+                <p>{serverError.code}</p>
+                <p className="font-sans">
+                  {t('Không hiển thị lỗi SQL, nội dung thô của nhà cung cấp hoặc thông tin bí mật.')}
+                </p>
+              </div>
+            </details>
+          )}
           {serverError.code === 'CCPA_WINDOW_OUTSIDE_CYCLE' ? (
             <div className="flex flex-wrap gap-2 mt-1">
               <button

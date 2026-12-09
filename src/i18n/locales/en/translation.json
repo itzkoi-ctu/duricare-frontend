@@ -3224,5 +3224,8 @@
   "Đề xuất bón phân": "Fertilization proposal",
   "Kiểm tra điều kiện tưới": "Irrigation condition check",
   "Kiểm tra tình trạng cây": "Crop condition inspection",
-  "Chăm sóc khác": "Other care task"
+  "Chăm sóc khác": "Other care task",
+  "Chưa thể hoàn tất kiểm tra đề xuất": "Unable to complete proposal validation",
+  "Dịch vụ gặp sự cố khi kiểm tra hoặc lưu đề xuất. Chưa tạo lịch mới.": "The service encountered a problem while checking or saving the proposal. No new schedule was created.",
+  "Dịch vụ gặp sự cố khi kiểm tra hoặc lưu đề xuất. Chưa tạo lịch mới. Giữ nguyên nội dung và mã yêu cầu nếu đã gửi.": "The service encountered a problem while checking or saving the proposal. No new schedule was created. Keep your input and request ID if already submitted."
 }
