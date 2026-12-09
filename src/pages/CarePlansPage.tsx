@@ -987,6 +987,17 @@ export default function CarePlansPage() {
                   if (isStale() || res.staleView) return;
                   if (res.ok) {
                     setSection('ai-review');
+                  } else if (res.definiteReject) {
+                    setSection(res.rejectedKind === 'ADOPT_AI_PROPOSAL' ? 'ai-review' : 'ai-request');
+                    if (
+                      res.error?.code === 'CCPA_STALE_CONTEXT' ||
+                      res.error?.code === 'CCPA_BUDGET_EXHAUSTED' ||
+                      res.error?.code === 'CCPA_BUSY' ||
+                      res.error?.code === 'CCPA_WINDOW_OUTSIDE_CYCLE' ||
+                      res.error?.status === 429
+                    ) {
+                      void workspace.loadWorkspace({ background: true });
+                    }
                   }
                 }}
                 onRetryDraftRead={async () => {
@@ -1044,7 +1055,10 @@ export default function CarePlansPage() {
                     void workspace.loadWorkspace({ background: true });
                   }
                 }}
-                onOpenExistingProposal={() => setSection('ai-review')}
+                onOpenExistingProposal={() => {
+                  aiWorkspace.clearAiError();
+                  setSection('ai-review');
+                }}
                 onGoManualPlan={() => setSection('manual')}
                 onBackToCalendar={() => setSection('calendar')}
                 onGoProfile={() => setSection('profile')}
@@ -1087,6 +1101,17 @@ export default function CarePlansPage() {
                           normalizedRouteProposalId,
                       });
                       setSection('review');
+                    } else if (res.definiteReject) {
+                      setSection(res.rejectedKind === 'ADOPT_AI_PROPOSAL' ? 'ai-review' : 'ai-request');
+                      if (
+                        res.error?.code === 'CCPA_STALE_CONTEXT' ||
+                        res.error?.code === 'CCPA_BUDGET_EXHAUSTED' ||
+                        res.error?.code === 'CCPA_BUSY' ||
+                        res.error?.code === 'CCPA_WINDOW_OUTSIDE_CYCLE' ||
+                        res.error?.status === 429
+                      ) {
+                        void workspace.loadWorkspace({ background: true });
+                      }
                     }
                   }}
                   onRetryDraftRead={async () => {
