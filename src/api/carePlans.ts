@@ -110,6 +110,7 @@ export function mapCareErrorCodeToMessage(
     case 'CCPA_DISABLED':
       return 'Chức năng tạo đề xuất AI mới hiện đang tắt trên hệ thống.';
     case 'CCPA_SCHEMA_NOT_READY':
+      return 'Dịch vụ gặp sự cố khi kiểm tra hoặc lưu đề xuất. Chưa tạo lịch mới. Giữ nguyên nội dung và mã yêu cầu nếu đã gửi.';
     case 'CCPA_STORE_UNAVAILABLE':
       return 'Dịch vụ đề xuất AI tạm thời chưa sẵn sàng (503). Giữ nguyên nội dung và mã yêu cầu nếu đã gửi.';
     case 'CCPA_NEEDS_INPUT':

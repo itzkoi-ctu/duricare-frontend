@@ -88,6 +88,7 @@ export function CareAiTechnicalDisclosure({
   planId,
   contextHash,
   resultHash,
+  safeErrorCode,
   modelUsed,
   usage,
   isFixture = false,
@@ -97,6 +98,7 @@ export function CareAiTechnicalDisclosure({
   planId?: string | null;
   contextHash?: string | null;
   resultHash?: string | null;
+  safeErrorCode?: string | null;
   modelUsed?: string | null;
   usage?: CareAiUsage | null;
   isFixture?: boolean;
@@ -128,6 +130,7 @@ export function CareAiTechnicalDisclosure({
         {planId && <p>planId: {planId}</p>}
         {contextHash && <p>contextHash: {contextHash}</p>}
         {resultHash && <p>resultHash: {resultHash}</p>}
+        {safeErrorCode && <p>errorCode: {safeErrorCode}</p>}
         <p>
           {t('Múi giờ hiển thị')}: UTC+7
         </p>

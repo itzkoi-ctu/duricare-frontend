@@ -160,6 +160,17 @@ export function CareAiRecoveryPanel({
     ? t('Kiểm tra trạng thái đề xuất')
     : t('Kiểm tra trạng thái');
 
+  const activeErrorCode = aiError?.code ?? pendingOp.lastErrorCode ?? null;
+  const isSchemaNotReady = activeErrorCode === 'CCPA_SCHEMA_NOT_READY';
+  const activeErrorMessage =
+    aiError?.message ??
+    (isSchemaNotReady
+      ? t(
+          'Dịch vụ gặp sự cố khi kiểm tra hoặc lưu đề xuất. Chưa tạo lịch mới. Giữ nguyên nội dung và mã yêu cầu nếu đã gửi.'
+        )
+      : pendingOp.lastErrorMessage) ??
+    null;
+
   return (
     <div className="space-y-4">
       <CareAiStepRibbon currentStep={step} />
@@ -194,13 +205,17 @@ export function CareAiRecoveryPanel({
           />
         )}
 
-        {aiError && !isRead404 && (
+        {!isRead404 && activeErrorMessage && (
           <CareNoticeBanner
-            tone="error"
+            tone={isSchemaNotReady ? 'warning' : 'error'}
             role="alert"
-            icon="error"
-            title={t('Thông báo từ máy chủ')}
-            description={aiError.message}
+            icon={isSchemaNotReady ? 'warning' : 'error'}
+            title={
+              isSchemaNotReady
+                ? t('Chưa thể hoàn tất kiểm tra đề xuất')
+                : t('Thông báo từ máy chủ')
+            }
+            description={activeErrorMessage}
           />
         )}
 
@@ -209,6 +224,7 @@ export function CareAiRecoveryPanel({
           operationId={pendingOp.operationId}
           planId={pendingOp.planId}
           contextHash={pendingOp.requestHash}
+          safeErrorCode={activeErrorCode}
           isFixture={isFixture}
         />
 
