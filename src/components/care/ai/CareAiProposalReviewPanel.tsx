@@ -47,6 +47,7 @@ export function CareAiProposalReviewPanel({
   initialModal = null,
   initialSelectedEvidenceIndex = null,
   initialCancelRacedAdopted = false,
+  canPrepareNewRequest = true,
   isFixture = false,
   onConfirmAdopt,
   onConfirmCancel,
@@ -74,6 +75,7 @@ export function CareAiProposalReviewPanel({
   initialModal?: ModalState | 'adopting';
   initialSelectedEvidenceIndex?: number | null;
   initialCancelRacedAdopted?: boolean;
+  canPrepareNewRequest?: boolean;
   isFixture?: boolean;
   onConfirmAdopt: () => Promise<{ ok: boolean }>;
   onConfirmCancel: () => Promise<{ ok: boolean; view?: CareAiView }>;
@@ -347,6 +349,16 @@ export function CareAiProposalReviewPanel({
             >
               {t('Mở bản nháp để rà soát')}
             </button>
+            {canPrepareNewRequest && (
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={onPrepareNewRequest}
+                className="min-h-[44px] px-4 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text disabled:opacity-50 cursor-pointer"
+              >
+                {t('Chuẩn bị yêu cầu mới')}
+              </button>
+            )}
             <button
               type="button"
               onClick={onBackToCalendar}

@@ -256,10 +256,21 @@ export function useCareAiProposal({
 
   // F2 + F4: Proposal URL navigation fence (A -> B, B <-> A back/forward) within the same actor/farm/zone
   // Note: Does NOT abort in-flight mutation HTTP POSTs; increments viewGenRef so late A responses update bookkeeping only.
+  // When a freshly admitted/readback proposal B updates the URL from request route -> /care/ai/B, preserve B and its active polling.
   useEffect(() => {
     if (fixtureState) return;
     if (prevUrlProposalIdRef.current === normalizedUrlProposalId) return;
     prevUrlProposalIdRef.current = normalizedUrlProposalId;
+    if (
+      normalizedUrlProposalId &&
+      proposalRef.current &&
+      proposalRef.current.proposalId.toLowerCase() === normalizedUrlProposalId &&
+      proposalRef.current.farmId === farmId &&
+      proposalRef.current.zoneId === zoneId
+    ) {
+      passiveResumeAttemptedKeyRef.current = `${scopeSignature}|${normalizedUrlProposalId}|${normalizedUrlProposalId}`;
+      return;
+    }
     viewGenRef.current += 1;
     readGenRef.current += 1;
     draftGenRef.current += 1;
@@ -279,7 +290,7 @@ export function useCareAiProposal({
     aiErrorRef.current = null;
     setAiError(null);
     setProposalRequestedKinds({});
-  }, [normalizedUrlProposalId, fixtureState, stopPolling]);
+  }, [normalizedUrlProposalId, fixtureState, stopPolling, farmId, zoneId, scopeSignature]);
 
   const makeScopeCheck = useCallback(
     (
@@ -770,6 +781,7 @@ export function useCareAiProposal({
         }
 
         setAiError(null);
+        proposalRef.current = view;
         setProposal(view);
         return { ok: true, view };
       } catch (err: unknown) {
@@ -1449,6 +1461,7 @@ export function useCareAiProposal({
           setPendingOp(null);
         }
         if (isViewStale()) return { resolved: false, staleView: true };
+        proposalRef.current = view;
         setProposal(view);
         return { resolved: true, view };
       }
@@ -1473,6 +1486,7 @@ export function useCareAiProposal({
           setPendingOp(null);
         }
         if (isViewStale()) return { resolved: false, staleView: true };
+        proposalRef.current = view;
         setProposal(view);
         return { resolved: true, view };
       }
@@ -1668,6 +1682,7 @@ export function useCareAiProposal({
           setPendingOp(null);
         }
         if (isViewStale()) return { ok: false, staleView: true };
+        proposalRef.current = view;
         setProposal(view);
         return { ok: true, view };
       }

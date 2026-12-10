@@ -247,6 +247,12 @@ export default function CarePlansPage() {
     err: CareApiErrorInfo;
   } | null>(null);
   const [cancelRacedState, setCancelRacedState] = useState<string | null>(null);
+  const [refreshingAiContext, setRefreshingAiContext] = useState<{
+    scopeKey: string;
+    scopeGeneration: number;
+    token: number;
+  } | null>(null);
+  const aiContextRefreshTokenRef = useRef(0);
   const [aiRequestDraft, setAiRequestDraft] = useState<{
     scopeKey: string;
     objective: string;
@@ -306,6 +312,7 @@ export default function CarePlansPage() {
         generation: pageScopeRef.current.generation + 1,
         mounted: true,
       };
+      aiContextRefreshTokenRef.current += 1;
     }
   }, [scopeKey]);
 
@@ -327,8 +334,16 @@ export default function CarePlansPage() {
       pageScopeRef.current.generation += 1;
       pageViewScopeRef.current.mounted = false;
       pageViewScopeRef.current.generation += 1;
+      aiContextRefreshTokenRef.current += 1;
     };
   }, []);
+
+  useEffect(() => {
+    return () => {
+      aiContextRefreshTokenRef.current += 1;
+      setRefreshingAiContext(null);
+    };
+  }, [scopeKey]);
 
   const beginPageAsyncScope = () => {
     const startGen = pageScopeRef.current.generation;
@@ -501,10 +516,70 @@ export default function CarePlansPage() {
     setRecoveryOriginSection(null);
     setCancelRacedState(null);
     setAiRequestDraft(null);
+    aiContextRefreshTokenRef.current += 1;
+    setRefreshingAiContext(null);
     setSection('calendar');
     setCalendarTab('scheduled');
     if (routePlanId || routeProposalId || isAiRoute) {
       navigate(`/care?${next.toString()}`);
+    }
+  };
+
+  const buildCareAiUrl = (proposalId?: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('aiState');
+    next.delete('fixture');
+    if (resolvedFarmId && !next.get('farmId')) next.set('farmId', resolvedFarmId);
+    if (resolvedZoneId && !next.get('zoneId')) next.set('zoneId', resolvedZoneId);
+    const qs = next.toString();
+    const base = proposalId ? `/care/ai/${proposalId}` : '/care/ai';
+    return qs ? `${base}?${qs}` : base;
+  };
+
+  const syncAiProposalRoute = (proposalId: string) => {
+    if (aiFx) return;
+    if (normalizedRouteProposalId === proposalId.toLowerCase()) return;
+    navigate(buildCareAiUrl(proposalId), {
+      replace: Boolean(isAiRoute && !normalizedRouteProposalId),
+    });
+  };
+
+  const handlePrepareNewAiRequest = (options?: { fromDraftReview?: boolean }) => {
+    if (!aiWorkspace.startFreshProposalDraft()) {
+      if (options?.fromDraftReview) {
+        setSection('ai-recovery');
+      }
+      return;
+    }
+    setAiRequestDraft(null);
+    setCancelRacedState(null);
+    const startScope = scopeKey;
+    const startGeneration = pageScopeRef.current.generation;
+    const refreshToken = aiContextRefreshTokenRef.current + 1;
+    aiContextRefreshTokenRef.current = refreshToken;
+    setRefreshingAiContext({
+      scopeKey: startScope,
+      scopeGeneration: startGeneration,
+      token: refreshToken,
+    });
+    const isStaleScope = beginPageAsyncScope();
+    pageViewScopeRef.current.generation += 1;
+    void workspace.loadWorkspace({ background: true }).finally(() => {
+      if (isStaleScope() || aiContextRefreshTokenRef.current !== refreshToken) {
+        return;
+      }
+      setRefreshingAiContext((prev) =>
+        prev &&
+        prev.scopeKey === startScope &&
+        prev.scopeGeneration === startGeneration &&
+        prev.token === refreshToken
+          ? null
+          : prev
+      );
+    });
+    setSection('ai-request');
+    if (routeProposalId || routePlanId || !isAiRoute) {
+      navigate(buildCareAiUrl(null));
     }
   };
 
@@ -1011,6 +1086,9 @@ export default function CarePlansPage() {
                   if (isStale() || res.staleView) return;
                   if (res.resolved) {
                     setSection('ai-review');
+                    if (res.view) {
+                      syncAiProposalRoute(res.view.proposalId);
+                    }
                   }
                 }}
                 onReplayExact={async () => {
@@ -1019,6 +1097,9 @@ export default function CarePlansPage() {
                   if (isStale() || res.staleView) return;
                   if (res.ok) {
                     setSection('ai-review');
+                    if (res.view) {
+                      syncAiProposalRoute(res.view.proposalId);
+                    }
                   } else if (res.definiteReject) {
                     setSection(res.rejectedKind === 'ADOPT_AI_PROPOSAL' ? 'ai-review' : 'ai-request');
                     if (
@@ -1050,6 +1131,9 @@ export default function CarePlansPage() {
                   if (aiWorkspace.discardConflictPendingAiOperation()) {
                     pageViewScopeRef.current.generation += 1;
                     setSection('ai-request');
+                    if (routeProposalId || routePlanId || !isAiRoute) {
+                      navigate(buildCareAiUrl(null));
+                    }
                   }
                 }}
                 onDefer={() => setSection('calendar')}
@@ -1062,7 +1146,10 @@ export default function CarePlansPage() {
                 existingUnexpiredProposal={
                   aiWorkspace.proposal?.state === 'VALIDATED_DRAFT' ? aiWorkspace.proposal : null
                 }
-                isContextLoading={Boolean(aiFx?.initialContextLoading)}
+                isContextLoading={Boolean(
+                  aiFx?.initialContextLoading ||
+                    (refreshingAiContext !== null && refreshingAiContext.scopeKey === scopeKey)
+                )}
                 isSubmitting={aiWorkspace.isSubmitting}
                 activeMutation={aiWorkspace.activeMutation}
                 serverError={aiWorkspace.aiError}
@@ -1091,6 +1178,7 @@ export default function CarePlansPage() {
                   if (res.ok && res.view) {
                     setCancelRacedState(null);
                     setSection('ai-review');
+                    syncAiProposalRoute(res.view.proposalId);
                   } else if (res.uncertain || (res.conflict && aiWorkspace.pendingOp?.status === 'CONFLICT')) {
                     setSection('ai-recovery');
                   } else if (
@@ -1136,13 +1224,16 @@ export default function CarePlansPage() {
                           normalizedRouteProposalId,
                       });
                       setSection('review');
+                    } else if (res.resolved && res.view) {
+                      setSection('ai-review');
+                      syncAiProposalRoute(res.view.proposalId);
                     }
                   }}
                   onReplayExact={async () => {
                     const isStale = beginPageAiViewScope();
                     const res = await aiWorkspace.replayPendingAiOperation();
                     if (isStale() || res.staleView) return;
-                    if (res.ok && !aiWorkspace.draftReadError) {
+                    if (res.ok && res.receipt && !aiWorkspace.draftReadError) {
                       setReviewSource({
                         kind: 'ai-adopted',
                         proposalId:
@@ -1150,6 +1241,9 @@ export default function CarePlansPage() {
                           normalizedRouteProposalId,
                       });
                       setSection('review');
+                    } else if (res.ok && res.view) {
+                      setSection('ai-review');
+                      syncAiProposalRoute(res.view.proposalId);
                     } else if (res.definiteReject) {
                       setSection(res.rejectedKind === 'ADOPT_AI_PROPOSAL' ? 'ai-review' : 'ai-request');
                       if (
@@ -1181,6 +1275,9 @@ export default function CarePlansPage() {
                     if (aiWorkspace.discardConflictPendingAiOperation()) {
                       pageViewScopeRef.current.generation += 1;
                       setSection('ai-request');
+                      if (routeProposalId || routePlanId || !isAiRoute) {
+                        navigate(buildCareAiUrl(null));
+                      }
                     }
                   }}
                   onDefer={() => setSection('calendar')}
@@ -1203,6 +1300,10 @@ export default function CarePlansPage() {
                   initialModal={aiFx?.initialReviewModal ?? null}
                   initialSelectedEvidenceIndex={aiFx?.initialSelectedEvidenceIndex ?? null}
                   initialCancelRacedAdopted={cancelRacedState === aiWorkspace.proposal.proposalId}
+                  canPrepareNewRequest={
+                    !aiWorkspace.isSubmitting &&
+                    (!aiWorkspace.pendingOp || aiWorkspace.pendingOp.status === 'CONFLICT')
+                  }
                   isFixture={Boolean(aiFx)}
                   onConfirmAdopt={async () => {
                     if (!aiWorkspace.proposal || !activeContext?.cycle) return { ok: false };
@@ -1260,21 +1361,8 @@ export default function CarePlansPage() {
                     setCalendarTab('history');
                   }}
                   onBackToRequest={() => setSection('ai-request')}
-                  onPrepareNewRequest={() => {
-                    if (aiWorkspace.startFreshProposalDraft()) {
-                      setAiRequestDraft(null);
-                      pageViewScopeRef.current.generation += 1;
-                      void workspace.loadWorkspace({ background: true });
-                      setSection('ai-request');
-                    }
-                  }}
-                  onSwitchInspectionOnly={() => {
-                    if (aiWorkspace.startFreshProposalDraft()) {
-                      setAiRequestDraft(null);
-                      pageViewScopeRef.current.generation += 1;
-                      setSection('ai-request');
-                    }
-                  }}
+                  onPrepareNewRequest={() => handlePrepareNewAiRequest()}
+                  onSwitchInspectionOnly={() => handlePrepareNewAiRequest()}
                   onGoCycleReconcile={() => setSection('cycle')}
                   onGoManualPlan={() => setSection('manual')}
                   onBackToCalendar={() => setSection('calendar')}
@@ -1346,10 +1434,7 @@ export default function CarePlansPage() {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => {
-                            aiWorkspace.startFreshProposalDraft();
-                            setSection('ai-request');
-                          }}
+                          onClick={() => handlePrepareNewAiRequest()}
                           className="min-h-[44px] px-5 rounded-lg bg-brand-primary text-white text-sm font-semibold cursor-pointer"
                         >
                           {t('Chuẩn bị yêu cầu mới')}
@@ -1456,18 +1541,12 @@ export default function CarePlansPage() {
               if (isStale()) return;
               if (view) {
                 setSection('ai-review');
+                syncAiProposalRoute(view.proposalId);
               } else {
                 setStatusFlash(null);
               }
             }}
-            onRequestNewAiProposal={() => {
-              if (aiWorkspace.startFreshProposalDraft()) {
-                pageViewScopeRef.current.generation += 1;
-                setSection('ai-request');
-              } else {
-                setSection('ai-recovery');
-              }
-            }}
+            onRequestNewAiProposal={() => handlePrepareNewAiRequest({ fromDraftReview: true })}
             onEditDraft={() => {
               const targetDetail =
                 !aiFx &&
