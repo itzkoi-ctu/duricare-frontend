@@ -183,6 +183,59 @@ function baseProposal(state: CareAiProposalState, inspectOnly = false): CareAiVi
     resultHash: isActive ? null : FIXTURE_HASH_B,
     safeErrorCode: null,
     adoptionOperationId: state === 'ADOPTED' ? FIXTURE_ADOPT_OP_ID : null,
+    prospectiveBudget:
+      state === 'VALIDATED_DRAFT' && numeric
+        ? {
+            schemaVersion: 'CCP-BUDGET-PREVIEW-1',
+            computedAt: '2026-12-07T03:10:00Z',
+            status: 'READY',
+            reason: null,
+            operation: 'ADOPT_DRAFT',
+            ceilingBasis: 'BOUND_CYCLE',
+            scope: { actorId: '1', farmId: '4', zoneId: '12' },
+            candidate: {
+              kind: 'AI_PROPOSAL',
+              id: FIXTURE_PROPOSAL_ID,
+              version: '1',
+              contextHash: FIXTURE_HASH_A,
+              resultHash: FIXTURE_HASH_B,
+              draftHash: null,
+            },
+            profile: {
+              revisionId: FIXTURE_PROFILE_ID,
+              hash: FIXTURE_HASH_A,
+              treeCount: '2',
+            },
+            cycle: {
+              id: FIXTURE_CYCLE_ID,
+              version: '1',
+              historyEpoch: '1',
+              reconciledEpoch: '1',
+            },
+            rule: {
+              revisionId: FIXTURE_RULE_ID,
+              version: '1',
+              artifactHash: FIXTURE_HASH_B,
+              schemaVersion: 'CCP-ENVELOPE-2',
+            },
+            window: {
+              start: '2026-12-07',
+              end: '2026-12-20',
+            },
+            replacement: null,
+            totals: {
+              completedTotal: { N: '10', P2O5: '0', K2O: '0' },
+              reservedTotalBeforeRelease: { N: '5', P2O5: '0', K2O: '0' },
+              releasedByReplacedPlan: { N: '0', P2O5: '0', K2O: '0' },
+              reservedTotalAfterRelease: { N: '5', P2O5: '0', K2O: '0' },
+              candidateTotal: { N: '20', P2O5: '10', K2O: '20' },
+              projectedTotal: { N: '35', P2O5: '10', K2O: '20' },
+              ceilingTotal: { N: '60', P2O5: '60', K2O: '60' },
+              boundCycleCeilingTotal: { N: '60', P2O5: '60', K2O: '60' },
+            },
+          }
+        : null,
+    prospectiveBudgetParseState: state === 'VALIDATED_DRAFT' && numeric ? 'valid' : 'absent',
     result:
       isActive || state === 'EXPIRED' || state === 'CANCELLED'
         ? null
@@ -385,6 +438,56 @@ function baseDraftPlan(): CarePlanDetail {
       },
     },
     tasks: [],
+    prospectiveBudget: {
+      schemaVersion: 'CCP-BUDGET-PREVIEW-1',
+      computedAt: '2026-12-07T03:15:00Z',
+      status: 'READY',
+      reason: null,
+      operation: 'ACTIVATE',
+      ceilingBasis: 'BOUND_CYCLE',
+      scope: { actorId: '1', farmId: '4', zoneId: '12' },
+      candidate: {
+        kind: 'PLAN_DRAFT',
+        id: FIXTURE_PLAN_ID,
+        version: '1',
+        contextHash: null,
+        resultHash: null,
+        draftHash: FIXTURE_HASH_C,
+      },
+      profile: {
+        revisionId: FIXTURE_PROFILE_ID,
+        hash: FIXTURE_HASH_A,
+        treeCount: '2',
+      },
+      cycle: {
+        id: FIXTURE_CYCLE_ID,
+        version: '1',
+        historyEpoch: '1',
+        reconciledEpoch: '1',
+      },
+      rule: {
+        revisionId: FIXTURE_RULE_ID,
+        version: '1',
+        artifactHash: FIXTURE_HASH_B,
+        schemaVersion: 'CCP-ENVELOPE-2',
+      },
+      window: {
+        start: '2026-12-07',
+        end: '2026-12-20',
+      },
+      replacement: null,
+      totals: {
+        completedTotal: { N: '10', P2O5: '0', K2O: '0' },
+        reservedTotalBeforeRelease: { N: '5', P2O5: '0', K2O: '0' },
+        releasedByReplacedPlan: { N: '0', P2O5: '0', K2O: '0' },
+        reservedTotalAfterRelease: { N: '5', P2O5: '0', K2O: '0' },
+        candidateTotal: { N: '20', P2O5: '10', K2O: '20' },
+        projectedTotal: { N: '35', P2O5: '10', K2O: '20' },
+        ceilingTotal: { N: '60', P2O5: '60', K2O: '60' },
+        boundCycleCeilingTotal: { N: '60', P2O5: '60', K2O: '60' },
+      },
+    },
+    prospectiveBudgetParseState: 'valid',
   };
 }
 

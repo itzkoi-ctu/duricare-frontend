@@ -18,6 +18,10 @@ import {
   todayHoChiMinhDate,
 } from '../../utils/carePlanDecimal';
 import {
+  classifyCareRules,
+  type CareRuleClassification,
+} from '../../utils/careRuleClassification';
+import {
   CareBadge,
   CareModalDialog,
   CareNoticeBanner,
@@ -53,6 +57,7 @@ export function CareCalendarView({
   tasks,
   tasksHasMore,
   rules,
+  ruleClassification: providedRuleClassification,
   selectedTask,
   eligibilityByTaskId,
   activeTab,
@@ -68,7 +73,10 @@ export function CareCalendarView({
   onOpenProfile,
   onOpenCycle,
   onOpenCreatePlan,
+  onOpenFertilizer,
   onOpenAiPropose,
+  onOpenAiRequestFromRule,
+  onRetryRuleDetails,
   onOpenExecutionChain,
   onOpenCompleteTask,
   onOpenCorrectExecution,
@@ -88,6 +96,7 @@ export function CareCalendarView({
   tasks: CareTaskRow[];
   tasksHasMore: boolean;
   rules: CareRuleSummary[];
+  ruleClassification?: CareRuleClassification;
   selectedTask: CareTaskRow | null;
   eligibilityByTaskId: Record<string, TaskEligibility>;
   activeTab: 'scheduled' | 'history' | 'drafts' | 'daily';
@@ -103,7 +112,10 @@ export function CareCalendarView({
   onOpenProfile: () => void;
   onOpenCycle: () => void;
   onOpenCreatePlan: () => void;
+  onOpenFertilizer?: () => void;
   onOpenAiPropose?: () => void;
+  onOpenAiRequestFromRule?: () => void;
+  onRetryRuleDetails?: () => void;
   onOpenExecutionChain?: (task: CareTaskRow) => void;
   onOpenCompleteTask: (task: CareTaskRow) => void;
   onOpenCorrectExecution: (task: CareTaskRow) => void;
@@ -127,8 +139,20 @@ export function CareCalendarView({
   const upcomingTasks = scheduledTasks.filter((item) => item.scheduled_date > today);
   const pastDueTasks = scheduledTasks.filter((item) => item.scheduled_date < today);
 
-  const approvedRule = rules.find((r) => r.reviewState === 'APPROVED' && r.events && r.events.length > 0);
-  const withdrawnRule = initialRuleWithdrawn || rules.some((r) => r.reviewState === 'WITHDRAWN');
+  const ruleClassification: CareRuleClassification =
+    providedRuleClassification ??
+    classifyCareRules({
+      summaries: rules,
+      detailsById: {},
+      detailErrorsById: {},
+      isLoadingDetails: false,
+      forDate: today,
+      isFixture: rules.some((r) => Array.isArray(r.events) && r.events.length > 0),
+    });
+  const withdrawnRule =
+    initialRuleWithdrawn ||
+    ruleClassification.hasWithdrawnSummary ||
+    rules.some((r) => r.reviewState === 'WITHDRAWN');
 
   // Group scheduled tasks into Today, Tomorrow/Next, and Overdue/Past cleanly
   const groupedScheduled: Array<{ key: string; heading: string; items: CareTaskRow[] }> = [];
@@ -743,23 +767,122 @@ export function CareCalendarView({
 
             <div className="rounded-2xl border border-border bg-surface p-5 shadow-xs space-y-3">
               <h3 className="text-base font-bold text-text">{t('Tư vấn lượng phân')}</h3>
-              {approvedRule ? (
-                <CareBadge tone="success">{t('Có công thức hợp lệ')}</CareBadge>
+              {ruleClassification.kind === 'fixed_legacy_rule' ? (
+                <>
+                  <CareBadge tone="success">{t('Có công thức hợp lệ')}</CareBadge>
+                  <p className="text-sm text-text-secondary">
+                    {t('Có thể chọn quy tắc đã duyệt để lập bản nháp định lượng.')}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenFertilizer ?? onOpenCreatePlan}
+                    className="min-h-[44px] px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                  >
+                    {t('Lập lịch bón phân')}
+                  </button>
+                </>
+              ) : ruleClassification.kind === 'variable_envelope' ? (
+                <>
+                  <CareBadge tone="info">{t('Đã có khung liều thẩm định')}</CareBadge>
+                  <p className="text-sm text-text-secondary">
+                    {t('Đã có khung liều thẩm định; dùng luồng AI để lập đề xuất trong khung')}
+                  </p>
+                  <p className="text-xs text-text-muted">
+                    {t('Chế độ thủ công hiện chỉ hỗ trợ công thức sự kiện cố định (CCP-RULE-1).')}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {(onOpenAiRequestFromRule ?? onOpenAiPropose) && (
+                      <button
+                        type="button"
+                        onClick={onOpenAiRequestFromRule ?? onOpenAiPropose}
+                        className="min-h-[44px] px-4 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold cursor-pointer"
+                      >
+                        {t('Mở form đề xuất AI')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onOpenFertilizer ?? onOpenCreatePlan}
+                      className="min-h-[44px] px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                    >
+                      {t('Xem điều kiện thủ công')}
+                    </button>
+                  </div>
+                </>
+              ) : ruleClassification.kind === 'loading' ? (
+                <>
+                  <CareBadge tone="info">{t('Đang tải chi tiết khung liều')}</CareBadge>
+                  <p className="text-sm text-text-secondary">
+                    {t('Hệ thống đang tải chi tiết quy tắc đã duyệt để phân loại định lượng.')}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenFertilizer ?? onOpenCreatePlan}
+                    className="min-h-[44px] px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                  >
+                    {t('Xem điều kiện thủ công')}
+                  </button>
+                </>
+              ) : ruleClassification.kind === 'error' ? (
+                <>
+                  <CareBadge tone="warning">{t('Chưa xác minh được khung liều')}</CareBadge>
+                  <p className="text-sm text-text-secondary">
+                    {t('Không tải được chi tiết khung liều đã duyệt. Vui lòng thử tải lại để kiểm chứng.')}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {onRetryRuleDetails && (
+                      <button
+                        type="button"
+                        onClick={onRetryRuleDetails}
+                        className="min-h-[44px] px-4 rounded-lg border border-brand-primary bg-surface hover:bg-surface-hover text-brand-primary text-sm font-semibold cursor-pointer"
+                      >
+                        {t('Thử tải lại chi tiết')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onOpenCreatePlan}
+                      className="min-h-[44px] px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                    >
+                      {t('Lập việc kiểm tra thủ công')}
+                    </button>
+                  </div>
+                </>
+              ) : ruleClassification.kind === 'unsupported_schema' ? (
+                <>
+                  <CareBadge tone="warning">{t('Định dạng khung chưa hỗ trợ')}</CareBadge>
+                  <p className="text-sm text-text-secondary">
+                    {t('Khung liều đã duyệt sử dụng định dạng chưa hỗ trợ trên biểu mẫu thủ công.')}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenFertilizer ?? onOpenCreatePlan}
+                    className="min-h-[44px] px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                  >
+                    {t('Xem điều kiện thủ công')}
+                  </button>
+                </>
               ) : (
-                <CareBadge tone="warning">{t('Chưa có công thức đủ điều kiện')}</CareBadge>
+                <>
+                  <CareBadge tone="warning">
+                    {ruleClassification.kind === 'not_applicable'
+                      ? t('Khung liều chưa áp dụng cho khu vực/ngày')
+                      : t('Chưa có công thức đủ điều kiện')}
+                  </CareBadge>
+                  <p className="text-sm text-text-secondary">
+                    {ruleClassification.kind === 'not_applicable'
+                      ? t('Quy tắc đã duyệt chưa khớp hồ sơ hiện tại hoặc đã hết hiệu lực cho ngày áp dụng.')
+                      : t('Bạn vẫn có thể lên lịch kiểm tra thủ công sau khi xác nhận hồ sơ và chu kỳ.')}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenFertilizer ?? onOpenCreatePlan}
+                    className="min-h-[44px] px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
+                  >
+                    {t('Xem điều kiện còn thiếu')}
+                  </button>
+                </>
               )}
-              <p className="text-sm text-text-secondary">
-                {approvedRule
-                  ? t('Có thể chọn quy tắc đã duyệt để lập bản nháp định lượng.')
-                  : t('Bạn vẫn có thể lên lịch kiểm tra thủ công sau khi xác nhận hồ sơ và chu kỳ.')}
-              </p>
-              <button
-                type="button"
-                onClick={onOpenCreatePlan}
-                className="min-h-[40px] px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-sm font-semibold text-text cursor-pointer"
-              >
-                {approvedRule ? t('Lập lịch bón phân') : t('Xem điều kiện còn thiếu')}
-              </button>
             </div>
           </aside>
         </div>

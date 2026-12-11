@@ -14,6 +14,11 @@ import {
   isCanonicalPositiveTreeCount,
   isValidIsoDate,
 } from '../utils/carePlanDecimal';
+import {
+  parseProspectiveBudget,
+  type ProspectiveBudgetParseState,
+  type ProspectiveBudgetView,
+} from '../utils/prospectiveBudget';
 
 export type CareAiSurfaceFamily =
   | 'AI-UI01'
@@ -288,6 +293,8 @@ export interface CareAiView {
   safeErrorCode: string | null;
   adoptionOperationId: string | null;
   result: CareAiResultDocument | null;
+  prospectiveBudget?: ProspectiveBudgetView | null;
+  prospectiveBudgetParseState?: ProspectiveBudgetParseState;
 }
 
 export interface CareAiExecutionChainEntry {
@@ -766,6 +773,8 @@ export function validateAndParseCareAiView(raw: unknown): CareAiView {
       ? 2
       : 0;
 
+  const parsedPreview = parseProspectiveBudget(raw.prospectiveBudget);
+
   return {
     schemaVersion: 'CCP-AI-1',
     proposalId,
@@ -782,6 +791,8 @@ export function validateAndParseCareAiView(raw: unknown): CareAiView {
     safeErrorCode: typeof raw.safeErrorCode === 'string' ? raw.safeErrorCode : null,
     adoptionOperationId,
     result: validateAndParseCareAiResult(raw.result ?? null),
+    prospectiveBudget: parsedPreview.preview,
+    prospectiveBudgetParseState: parsedPreview.state,
   };
 }
 

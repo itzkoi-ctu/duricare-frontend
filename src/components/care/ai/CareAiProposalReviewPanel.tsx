@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getLocale, t } from '../../../i18n';
 import type {
   CapabilitiesView,
@@ -6,7 +6,9 @@ import type {
   CareLedgerSummary,
   CareRuleSummary,
   CareTaskKind,
+  CycleRow,
   OperationReceipt,
+  ProfileRevisionRow,
 } from '../../../types/carePlan';
 import {
   CARE_AI_ACTIVE_STATES,
@@ -18,13 +20,17 @@ import {
   formatDecimalDisplay,
   formatInstantHoChiMinh,
   formatIsoDateDisplay,
-  ZERO_NUTRIENTS,
 } from '../../../utils/carePlanDecimal';
+import {
+  checkProposalExpiry,
+  evaluateProspectiveBudgetForProposal,
+  getRemainingProposalTtlMs,
+} from '../../../utils/prospectiveBudget';
 import { CareBadge, CareModalDialog, CareNoticeBanner } from '../CareCommon';
+import { CareProspectiveBudgetSection } from '../CareProspectiveBudgetSection';
 import {
   CareAiEvidenceModal,
   CareAiInputAndEvidenceTabs,
-  CareAiNutrientBudgetTable,
   CareAiStepRibbon,
   CareAiTechnicalDisclosure,
 } from './CareAiCommon';
@@ -33,12 +39,16 @@ type ModalState = 'cancel-confirm' | 'adopt-confirm' | null;
 
 export function CareAiProposalReviewPanel({
   proposal,
+  actorId = null,
+  profile = null,
+  cycle = null,
   capabilities,
   ledger,
   rules,
   historicalReceipt,
   requestedKinds = null,
   isLoadingProposal = false,
+  isReadError = false,
   isSubmitting = false,
   activeMutation = null,
   aiError,
@@ -51,6 +61,7 @@ export function CareAiProposalReviewPanel({
   isFixture = false,
   onConfirmAdopt,
   onConfirmCancel,
+  onRetryProposalRead,
   onOpenAdoptedDraft,
   onViewExecutions,
   onBackToRequest,
@@ -61,12 +72,16 @@ export function CareAiProposalReviewPanel({
   onBackToCalendar,
 }: {
   proposal: CareAiView;
+  actorId?: number | string | null;
+  profile?: ProfileRevisionRow | null;
+  cycle?: CycleRow | null;
   capabilities: CapabilitiesView | null;
   ledger: CareLedgerSummary | null;
   rules: CareRuleSummary[];
   historicalReceipt?: OperationReceipt | null;
   requestedKinds?: CareTaskKind[] | null;
   isLoadingProposal?: boolean;
+  isReadError?: boolean;
   isSubmitting?: boolean;
   activeMutation?: CareAiActiveMutation | null;
   aiError: CareApiErrorInfo | null;
@@ -79,6 +94,7 @@ export function CareAiProposalReviewPanel({
   isFixture?: boolean;
   onConfirmAdopt: () => Promise<{ ok: boolean }>;
   onConfirmCancel: () => Promise<{ ok: boolean; view?: CareAiView }>;
+  onRetryProposalRead?: () => void;
   onOpenAdoptedDraft: () => void;
   onViewExecutions?: () => void;
   onBackToRequest: () => void;
@@ -98,6 +114,7 @@ export function CareAiProposalReviewPanel({
       : null
   );
   const [adoptConsentChecked, setAdoptConsentChecked] = useState(false);
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
   const [selectedEvidence, setSelectedEvidence] = useState<{
     entry: CareAiEvidenceEntry;
     index: number;
@@ -127,6 +144,21 @@ export function CareAiProposalReviewPanel({
     activeMutation?.kind === 'AI_ADMIT'
       ? t('Đang gửi một yêu cầu tạo đề xuất AI khác; tạm khóa thao tác mới trong lúc chờ phản hồi.')
       : t('Đang có thao tác AI khác đang gửi; tạm khóa thao tác mới trong lúc chờ phản hồi.');
+
+  useEffect(() => {
+    if (proposal.state !== 'VALIDATED_DRAFT') return;
+    const remainingMs = getRemainingProposalTtlMs(proposal.expiresAt, nowTickMs);
+    if (remainingMs === null || remainingMs <= 0) return;
+    const delayMs = Math.min(remainingMs, 2147483647);
+    const timer = window.setTimeout(() => {
+      setNowTickMs(Date.now());
+    }, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [proposal.proposalId, proposal.state, proposal.expiresAt, nowTickMs]);
+
+  const effectiveNowMs = Math.max(nowTickMs, Date.now());
 
   // 1. Active in-progress phases (ACCEPTED / CAPTURING / GENERATING / VALIDATING) — AI-UI03
   if (CARE_AI_ACTIVE_STATES.has(proposal.state)) {
@@ -648,21 +680,45 @@ export function CareAiProposalReviewPanel({
   const isRedacted = Boolean(!result || result.redacted);
   const aiDisabled = Boolean(capabilities?.aiProposal && !capabilities.aiProposal.enabled);
 
-  const effectiveLedger = initialLedgerUnknown
-    ? null
-    : ledger ?? result?.inputBasis?.ledger ?? null;
+  const effectiveProfile = profile ?? null;
+  const effectiveCycle = cycle ?? null;
+  const _unusedLedger = ledger;
+  void _unusedLedger;
   const isNumeric = Boolean(draft?.numeric);
-  const ledgerBlocked =
-    isNumeric &&
-    Boolean(
-      !effectiveLedger ||
-        effectiveLedger.status !== 'COMPLETE' ||
-        effectiveLedger.completedTotal === null ||
-        effectiveLedger.reservedTotal === null ||
-        effectiveLedger.ceilingTotal === null
-    );
 
-  // Special AI-UI13 dedicated incomplete ledger card when ledger-unknown fixture or incomplete numerical state
+  const rawBudgetEval = evaluateProspectiveBudgetForProposal({
+    proposal,
+    actorId,
+    farmId: proposal.farmId,
+    zoneId: proposal.zoneId,
+    profile: effectiveProfile,
+    cycle: effectiveCycle,
+    readError: isReadError,
+    nowMs: effectiveNowMs,
+  });
+
+  const budgetEval =
+    initialLedgerUnknown && rawBudgetEval.isNumeric
+      ? {
+          ...rawBudgetEval,
+          gateMode: 'blocked' as const,
+          canProceed: false,
+          canRetryRead: false,
+          reason: 'CPB_LEDGER_INCOMPLETE' as const,
+          title: 'Chưa đủ tổng dinh dưỡng chu kỳ đầy đủ từ máy chủ',
+          description:
+            'Chu kỳ cần đối soát hoặc dữ liệu vượt giới hạn đọc an toàn. Không cộng tổng theo một trang lịch và không thay dữ liệu thiếu bằng 0.',
+          preview: null,
+        }
+      : rawBudgetEval;
+
+  const expiryStatus = checkProposalExpiry(proposal.expiresAt, effectiveNowMs);
+  const expiredGateBlocked = Boolean(
+    isNumeric ? expiryStatus.expired : expiryStatus.valid && expiryStatus.expired
+  );
+  const budgetBlocked = isNumeric && !budgetEval.canProceed;
+  const adoptGateBlocked = budgetBlocked || expiredGateBlocked;
+
   const matchedRule = (() => {
     const revId = draft?.tasks.find((item) => item.ruleRevisionId)?.ruleRevisionId;
     return revId ? rules.find((r) => r.ruleRevisionId === revId) ?? null : null;
@@ -672,7 +728,8 @@ export function CareAiProposalReviewPanel({
     !isRedacted &&
       draft &&
       reviewedChecked &&
-      !ledgerBlocked &&
+      !isLoadingProposal &&
+      !adoptGateBlocked &&
       !isSubmitting
   );
 
@@ -691,27 +748,47 @@ export function CareAiProposalReviewPanel({
         />
       )}
 
-      {ledgerBlocked && (
+      {adoptGateBlocked ? (
         <CareNoticeBanner
-          tone="warning"
+          tone={budgetEval.gateMode === 'blocked' || expiredGateBlocked ? 'warning' : 'error'}
           role="alert"
-          icon="warning"
-          title={t('Chưa có tổng dinh dưỡng đầy đủ')}
-          description={t(
-            'Chu kỳ cần đối soát hoặc dữ liệu vượt giới hạn đọc an toàn. Không cộng tổng theo một trang lịch và không thay dữ liệu thiếu bằng 0.'
-          )}
+          icon={budgetEval.gateMode === 'blocked' || expiredGateBlocked ? 'block' : 'warning'}
+          title={t(budgetEval.title)}
+          description={t(budgetEval.description)}
         >
-          <button
-            type="button"
-            onClick={onGoCycleReconcile}
-            className="min-h-[44px] px-4 rounded-lg bg-brand-primary text-white text-xs sm:text-sm font-semibold cursor-pointer mt-1"
-          >
-            {t('Đối soát chu kỳ')}
-          </button>
+          <div className="flex flex-wrap gap-2 mt-1">
+            {budgetEval.canRetryRead && onRetryProposalRead && !isLoadingProposal && (
+              <button
+                type="button"
+                onClick={onRetryProposalRead}
+                className="min-h-[44px] px-4 rounded-lg bg-brand-primary text-white text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                {t('Thử đọc lại ngân sách dự kiến')}
+              </button>
+            )}
+            {expiredGateBlocked && canPrepareNewRequest && (
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={onPrepareNewRequest}
+                className="min-h-[44px] px-4 rounded-lg border border-border bg-surface text-text text-xs sm:text-sm font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {t('Chuẩn bị yêu cầu mới')}
+              </button>
+            )}
+            {(budgetEval.reason === 'CPB_HISTORY_UNRECONCILED' ||
+              budgetEval.reason === 'CPB_LEDGER_INCOMPLETE') && (
+              <button
+                type="button"
+                onClick={onGoCycleReconcile}
+                className="min-h-[44px] px-4 rounded-lg border border-border bg-surface text-text text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                {t('Đối soát chu kỳ')}
+              </button>
+            )}
+          </div>
         </CareNoticeBanner>
-      )}
-
-      {!ledgerBlocked && (
+      ) : (
         <CareNoticeBanner
           tone="info"
           icon="fact_check"
@@ -878,12 +955,14 @@ export function CareAiProposalReviewPanel({
             </section>
 
             {(isNumeric || initialLedgerUnknown) && (
-              <CareAiNutrientBudgetTable
-                numeric={isNumeric}
-                ledger={effectiveLedger}
-                proposalNutrients={draft.reservationTotal ?? ZERO_NUTRIENTS}
-                isDraftOnly
+              <CareProspectiveBudgetSection
+                evaluation={budgetEval}
+                isLoadingPreview={isLoadingProposal}
+                onRetryRead={onRetryProposalRead}
+                onGoCycleReconcile={onGoCycleReconcile}
                 onViewExecutions={onViewExecutions}
+                candidateLabel={t('Đề xuất này')}
+                isDraftOnly
               />
             )}
           </div>
@@ -977,6 +1056,17 @@ export function CareAiProposalReviewPanel({
         onClose={() => setActiveModal(null)}
       >
         <div className="space-y-4 text-sm text-text-secondary">
+          {expiredGateBlocked && (
+            <CareNoticeBanner
+              tone="warning"
+              role="alert"
+              icon="block"
+              title={t('Đề xuất AI đã hết hạn')}
+              description={t(
+                'Không thể xác nhận tạo bản nháp khi đã quá thời hạn hiệu lực. Vui lòng đóng hộp thoại để tải lại trạng thái hoặc chuẩn bị yêu cầu mới.'
+              )}
+            />
+          )}
           <p>
             {t(
               'Tiếp nhận đúng liều lượng, ngày và nguồn của kết quả đã rà soát. Bước này chỉ tạo bản nháp mới.'
@@ -1004,7 +1094,7 @@ export function CareAiProposalReviewPanel({
             </button>
             <button
               type="button"
-              disabled={!adoptConsentChecked || isSubmitting || ledgerBlocked}
+              disabled={!adoptConsentChecked || isSubmitting || isLoadingProposal || adoptGateBlocked}
               onClick={async () => {
                 setActiveModal(null);
                 await onConfirmAdopt();

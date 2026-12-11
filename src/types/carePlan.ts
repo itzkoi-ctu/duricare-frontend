@@ -1,4 +1,5 @@
 import type { GrowthStage } from './zone';
+import type { ProspectiveBudgetParseState, ProspectiveBudgetView } from '../utils/prospectiveBudget';
 
 export type CareSurfaceFamily =
   | 'CC-UI01'
@@ -292,6 +293,8 @@ export interface CarePlanDetail {
   head: CarePlanHeadRow;
   revision: CarePlanRevisionRow;
   tasks: CareTaskRow[];
+  prospectiveBudget?: ProspectiveBudgetView | null;
+  prospectiveBudgetParseState?: ProspectiveBudgetParseState;
 }
 
 export interface TaskEligibility {

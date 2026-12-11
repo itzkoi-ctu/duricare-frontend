@@ -21,6 +21,10 @@ import {
   todayHoChiMinhDate,
 } from '../../utils/carePlanDecimal';
 import {
+  classifyCareRules,
+  type CareRuleClassification,
+} from '../../utils/careRuleClassification';
+import {
   CareBadge,
   CareModalDialog,
   CareNoticeBanner,
@@ -237,7 +241,7 @@ export function CareManualPlanEditor({
             <button
               type="button"
               onClick={() => attemptLeave(onOpenFertilizer)}
-              className="min-h-[40px] px-3 rounded-lg border border-border bg-bg hover:bg-surface-hover text-xs font-semibold text-brand-primary cursor-pointer"
+              className="min-h-[44px] px-3 rounded-lg border border-border bg-bg hover:bg-surface-hover text-xs font-semibold text-brand-primary cursor-pointer"
             >
               {t('Chuyển sang lập lịch bón phân (nếu có quy tắc)')}
             </button>
@@ -457,38 +461,52 @@ export function CareFertilizerPlanEditor({
   profile,
   cycle,
   rules,
+  ruleClassification: providedRuleClassification,
   isMutating,
   serverError,
   onSaveDraft,
   onGoProfile,
   onGoCycle,
   onSwitchManual,
+  onOpenAiRequest,
+  onRetryRuleDetails,
   onSelectStep,
 }: {
   zoneCode: string;
   profile: ProfileRevisionRow | null;
   cycle: CycleRow | null;
   rules: CareRuleSummary[];
+  ruleClassification?: CareRuleClassification;
   isMutating: boolean;
   serverError: CareApiErrorInfo | null;
   onSaveDraft: (payload: Record<string, unknown>, summary: string) => Promise<{ ok: boolean }>;
   onGoProfile: () => void;
   onGoCycle: () => void;
   onSwitchManual: () => void;
+  onOpenAiRequest?: () => void;
+  onRetryRuleDetails?: () => void;
   onSelectStep: (step: StepKey) => void;
 }) {
   const locale = getLocale();
-  const approvedRulesWithEvents = rules.filter(
-    (r) => r.reviewState === 'APPROVED' && Array.isArray(r.events) && r.events.length > 0
-  );
-  const approvedRulesSummaryOnly = rules.filter(
-    (r) => r.reviewState === 'APPROVED' && (!r.events || r.events.length === 0)
-  );
+  const today = todayHoChiMinhDate();
+  const ruleClassification: CareRuleClassification =
+    providedRuleClassification ??
+    classifyCareRules({
+      summaries: rules,
+      detailsById: {},
+      detailErrorsById: {},
+      isLoadingDetails: false,
+      forDate: today,
+      isFixture: rules.some((r) => Array.isArray(r.events) && r.events.length > 0),
+    });
+  const approvedRulesWithEvents =
+    ruleClassification.kind === 'fixed_legacy_rule' ? ruleClassification.fixedRules : [];
   const profileReady = Boolean(profile?.snapshot.homogeneousConfirmed);
   const cycleReady = Boolean(
     cycle && cycle.state === 'OPEN' && cycle.history_epoch === cycle.reconciled_epoch
   );
-  const blocked = !profileReady || !cycleReady || approvedRulesWithEvents.length === 0;
+  const blocked =
+    !profileReady || !cycleReady || ruleClassification.kind !== 'fixed_legacy_rule';
 
   const [selectedRuleId, setSelectedRuleId] = useState(
     approvedRulesWithEvents[0]?.ruleRevisionId ?? ''
@@ -506,7 +524,6 @@ export function CareFertilizerPlanEditor({
     selectedRule?.events?.[0] ??
     null;
 
-  const today = todayHoChiMinhDate();
   const [planTitle, setPlanTitle] = useState('');
   const [scheduledDate, setScheduledDate] = useState(
     selectedEvent?.windowStart && selectedEvent.windowStart >= today
@@ -517,32 +534,93 @@ export function CareFertilizerPlanEditor({
   const [formError, setFormError] = useState<string | null>(null);
 
   if (blocked) {
+    const isEnvelope = ruleClassification.kind === 'variable_envelope';
+    const isLoading = ruleClassification.kind === 'loading';
+    const isError = ruleClassification.kind === 'error';
+    const isUnsupported = ruleClassification.kind === 'unsupported_schema';
+    const isNotApplicable = ruleClassification.kind === 'not_applicable';
+
+    const blockedHeading = isEnvelope && profileReady && cycleReady
+      ? t('Khung liều thẩm định sử dụng luồng AI')
+      : isLoading
+      ? t('Đang tải chi tiết khung liều')
+      : t('Chưa đủ căn cứ tính lượng phân');
+
+    const bannerTone = isEnvelope || isLoading ? 'info' : 'warning';
+    const bannerIcon = isEnvelope ? 'auto_awesome' : isLoading ? 'hourglass_top' : isError ? 'warning' : 'rule';
+    const bannerTitle = isEnvelope
+      ? t('Đã có khung liều thẩm định')
+      : isLoading
+      ? t('Đang tải chi tiết khung liều…')
+      : isError
+      ? t('Chưa xác minh được chi tiết khung liều')
+      : isUnsupported
+      ? t('Định dạng khung liều chưa được hỗ trợ')
+      : isNotApplicable
+      ? t('Khung liều chưa áp dụng hoặc đã hết hiệu lực')
+      : t('Chưa đủ điều kiện lập lịch bón định lượng');
+
+    const bannerDescription = isEnvelope
+      ? t('Đã có khung liều thẩm định; dùng luồng AI để lập đề xuất trong khung')
+      : isLoading
+      ? t('Hệ thống đang tải chi tiết quy tắc từ máy chủ theo khu vực và ngày áp dụng. Chưa mở biểu mẫu liều lượng.')
+      : isError
+      ? ruleClassification.error?.message
+        ? `${ruleClassification.error.message} ${t('Không sử dụng lại chi tiết cũ khi đọc lỗi.')}`
+        : t('Không tải được chi tiết khung liều để xác minh biểu mẫu thủ công. Bạn có thể thử tải lại chi tiết.')
+      : isUnsupported
+      ? t('Quy tắc sử dụng cấu trúc schema chưa được hỗ trợ trên biểu mẫu thủ công. Không tự điền hoặc suy đoán liều.')
+      : isNotApplicable
+      ? t('Quy tắc đã duyệt không khớp hồ sơ hiện tại, đã hết hiệu lực cho ngày áp dụng hoặc thiếu nguồn hợp lệ.')
+      : t('Tài liệu tham khảo được xuất bản chưa đồng nghĩa với công thức liều lượng đã được thẩm định.');
+
+    const ruleChecklistText = isLoading
+      ? t('Đang tải chi tiết khung liều…')
+      : isError
+      ? t('Chưa xác minh được chi tiết (lỗi tải)')
+      : isEnvelope
+      ? t('Đã có khung liều thẩm định ({0})', [
+          ruleClassification.envelopeRules.map((r) => r.ruleKey).join(', '),
+        ])
+      : isUnsupported
+      ? t('Định dạng khung liều chưa hỗ trợ trên biểu mẫu thủ công')
+      : isNotApplicable
+      ? t('Không áp dụng hoặc đã hết hiệu lực cho ngày đang chọn')
+      : approvedRulesWithEvents.length > 0
+      ? t('Đã có {0} công thức', [approvedRulesWithEvents.length])
+      : t('Chưa có công thức thật');
+
     return (
       <div className="space-y-5">
         <CareStepper activeStep="draft" onSelectStep={onSelectStep} />
 
         <section className="rounded-2xl border border-border bg-surface p-5 sm:p-6 shadow-xs max-w-4xl space-y-5">
           <div className="space-y-1">
-            <h2 className="text-xl font-bold text-text">{t('Chưa đủ căn cứ tính lượng phân')}</h2>
+            <h2 className="text-xl font-bold text-text">{blockedHeading}</h2>
             <p className="text-sm text-text-secondary">
               {t('Lên lịch, rà soát và ghi nhận công việc trong khu vực.')}
             </p>
           </div>
 
           <CareNoticeBanner
-            tone="warning"
-            icon="rule"
-            title={t('Chưa đủ điều kiện lập lịch bón định lượng')}
-            description={
-              approvedRulesSummaryOnly.length > 0
-                ? t(
-                    'Hệ thống nhận thấy quy tắc đã duyệt ở mức tóm tắt nhưng chưa có chi tiết sự kiện/nhãn sản phẩm để tính liều an toàn. Bạn vẫn có thể lập lịch kiểm tra thủ công.'
-                  )
-                : t(
-                    'Tài liệu tham khảo được xuất bản chưa đồng nghĩa với công thức liều lượng đã được thẩm định.'
-                  )
-            }
+            tone={bannerTone}
+            icon={bannerIcon}
+            title={bannerTitle}
+            description={bannerDescription}
           />
+
+          {isEnvelope && ruleClassification.envelopeRules[0] && (
+            <p className="text-xs text-text-secondary">
+              {t(
+                'Chế độ thủ công hiện chỉ hỗ trợ công thức sự kiện cố định (CCP-RULE-1). Khung biến thiên {0} ({1} – {2}) chỉ được lập đề xuất qua luồng AI để hệ thống kiểm tra đầy đủ ràng buộc sản phẩm và dinh dưỡng.',
+                [
+                  ruleClassification.envelopeRules.map((r) => r.ruleKey).join(', '),
+                  formatIsoDateDisplay(ruleClassification.envelopeRules[0].validFrom),
+                  formatIsoDateDisplay(ruleClassification.envelopeRules[0].validUntil),
+                ]
+              )}
+            </p>
+          )}
 
           <div className="rounded-xl border border-border bg-bg/40 p-4 space-y-2.5">
             <h3 className="text-base font-bold text-text">{t('Điều kiện cần bổ sung')}</h3>
@@ -561,11 +639,7 @@ export function CareFertilizerPlanEditor({
               </div>
               <div className="py-2.5 flex items-center justify-between gap-3">
                 <dt className="text-text-secondary">{t('Công thức đúng điều kiện áp dụng')}</dt>
-                <dd className="font-semibold text-text">
-                  {approvedRulesWithEvents.length > 0
-                    ? t('Đã có {0} công thức', [approvedRulesWithEvents.length])
-                    : t('Chưa có công thức thật')}
-                </dd>
+                <dd className="font-semibold text-text">{ruleChecklistText}</dd>
               </div>
               <div className="py-2.5 flex items-center justify-between gap-3">
                 <dt className="text-text-secondary">{t('Nhãn sản phẩm và căn cứ')}</dt>
@@ -593,10 +667,32 @@ export function CareFertilizerPlanEditor({
                 {t('Đối soát chu kỳ')}
               </button>
             )}
+            {isError && onRetryRuleDetails && (
+              <button
+                type="button"
+                onClick={onRetryRuleDetails}
+                className="min-h-[44px] px-4 rounded-lg border border-brand-primary bg-surface hover:bg-surface-hover text-brand-primary text-sm font-semibold cursor-pointer"
+              >
+                {t('Thử tải lại chi tiết')}
+              </button>
+            )}
+            {isEnvelope && onOpenAiRequest && (
+              <button
+                type="button"
+                onClick={onOpenAiRequest}
+                className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold cursor-pointer"
+              >
+                {t('Dùng luồng AI lập đề xuất')}
+              </button>
+            )}
             <button
               type="button"
               onClick={onSwitchManual}
-              className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold cursor-pointer"
+              className={`min-h-[44px] px-5 rounded-lg text-sm font-semibold cursor-pointer ${
+                isEnvelope
+                  ? 'border border-border bg-surface hover:bg-surface-hover text-text'
+                  : 'bg-brand-primary hover:bg-brand-primary-hover text-white'
+              }`}
             >
               {t('Lập việc kiểm tra thủ công')}
             </button>

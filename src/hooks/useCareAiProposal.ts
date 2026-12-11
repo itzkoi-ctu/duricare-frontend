@@ -12,11 +12,16 @@ import {
 } from '../api/carePlans';
 import type {
   CareApiErrorInfo,
-  CareLedgerSummary,
   CarePlanDetail,
   CareTaskKind,
+  CycleRow,
   OperationReceipt,
+  ProfileRevisionRow,
 } from '../types/carePlan';
+import {
+  checkProposalExpiry,
+  evaluateProspectiveBudgetForProposal,
+} from '../utils/prospectiveBudget';
 import {
   CARE_AI_ACTIVE_STATES,
   type CareAiActiveMutation,
@@ -118,6 +123,8 @@ export function useCareAiProposal({
   const [adoptedDraftDetail, setAdoptedDraftDetail] = useState<CarePlanDetail | null>(null);
   const [draftReadError, setDraftReadError] = useState<CareApiErrorInfo | null>(null);
   const [isLoadingDraft, setIsLoadingDraft] = useState(false);
+  const [draftReplacingPlanId, setDraftReplacingPlanId] = useState<string | null>(null);
+  const [proposalReadError, setProposalReadError] = useState(false);
   const [ruleDetail, setRuleDetail] = useState<CareAiRuleDetailView | null>(null);
   const [executionChain, setExecutionChain] = useState<CareAiExecutionChainView | null>(null);
   const [aiError, setAiError] = useState<CareApiErrorInfo | null>(null);
@@ -164,6 +171,7 @@ export function useCareAiProposal({
   const activeZoneRef = useRef<string | null>(zoneId);
   const activeUrlProposalIdRef = useRef<string | null>(normalizedUrlProposalId);
   const prevUrlProposalIdRef = useRef<string | null>(normalizedUrlProposalId);
+  const draftReplacingPlanIdRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     activeScopeRef.current = scopeSignature;
@@ -221,6 +229,9 @@ export function useCareAiProposal({
     setHistoricalReceipt(null);
     setAdoptedDraftDetail(null);
     setDraftReadError(null);
+    draftReplacingPlanIdRef.current = null;
+    setDraftReplacingPlanId(null);
+    setProposalReadError(false);
     setRuleDetail(null);
     setExecutionChain(null);
     aiErrorRef.current = null;
@@ -285,6 +296,9 @@ export function useCareAiProposal({
     setHistoricalReceipt(null);
     setAdoptedDraftDetail(null);
     setDraftReadError(null);
+    draftReplacingPlanIdRef.current = null;
+    setDraftReplacingPlanId(null);
+    setProposalReadError(false);
     setRuleDetail(null);
     setExecutionChain(null);
     aiErrorRef.current = null;
@@ -348,7 +362,11 @@ export function useCareAiProposal({
   const readProposalById = useCallback(
     async (
       targetProposalId: string,
-      options?: { silent?: boolean; preserveExistingError?: boolean }
+      options?: {
+        silent?: boolean;
+        preserveExistingError?: boolean;
+        preserveProposalOnReadError?: boolean;
+      }
     ): Promise<CareAiView | null> => {
       const actorAtStart = activeActorRef.current ?? actorId;
       const farmAtStart = activeFarmRef.current ?? farmId;
@@ -401,6 +419,7 @@ export function useCareAiProposal({
         ) {
           return null;
         }
+        setProposalReadError(false);
         proposalRef.current = view;
         setProposal(view);
         saveActiveAiReferences(actorAtStart, farmAtStart, zoneAtStart, {
@@ -410,9 +429,20 @@ export function useCareAiProposal({
       } catch (err: unknown) {
         if (isStale()) return null;
         const parsed = parseCareApiError(err);
+        setProposalReadError(true);
+        // Never keep a previously cached READY preview enabled after a read failure
+        setProposal((prev) =>
+          prev && prev.proposalId.toLowerCase() === normalizedTarget
+            ? {
+                ...prev,
+                prospectiveBudget: null,
+                prospectiveBudgetParseState: 'absent',
+              }
+            : prev
+        );
         if (
-          !options?.preserveExistingError ||
-          aiErrorRef.current === null ||
+          (!options?.preserveProposalOnReadError &&
+            (!options?.preserveExistingError || aiErrorRef.current === null)) ||
           parsed.status === 401 ||
           parsed.status === 403
         ) {
@@ -555,18 +585,37 @@ export function useCareAiProposal({
       zoneAtStart: string,
       isStale: () => boolean,
       expectedProposalId?: string | null,
-      signal?: AbortSignal
+      signal?: AbortSignal,
+      options?: { replacingPlanId?: string | null; keepDraftShellOnError?: boolean }
     ): Promise<boolean> => {
+      const rawReplacing = options?.replacingPlanId ?? null;
+      const normalizedReplacing =
+        typeof rawReplacing === 'string' && rawReplacing.trim().length > 0
+          ? rawReplacing.trim().toLowerCase()
+          : null;
+      if (normalizedReplacing && !isValidUuid(normalizedReplacing)) {
+        return false;
+      }
+      draftReplacingPlanIdRef.current = normalizedReplacing;
+      setDraftReplacingPlanId(normalizedReplacing);
       setDraftReadError(null);
       setIsLoadingDraft(true);
+      if (options?.keepDraftShellOnError) {
+        setAdoptedDraftDetail((prev) =>
+          prev && prev.head.id.toLowerCase() === planId.toLowerCase()
+            ? { ...prev, prospectiveBudget: null, prospectiveBudgetParseState: 'absent' }
+            : prev
+        );
+      }
       try {
         const detail = await getCarePlanDetail(
           farmAtStart,
           planId,
           zoneAtStart,
-          signal ?? mutationAbortRef.current?.signal ?? readAbortRef.current?.signal
+          signal ?? mutationAbortRef.current?.signal ?? readAbortRef.current?.signal,
+          normalizedReplacing
         );
-        if (isStale()) return false;
+        if (isStale() || draftReplacingPlanIdRef.current !== normalizedReplacing) return false;
         if (
           detail.head.id.toLowerCase() !== planId.toLowerCase() ||
           detail.head.farm_id !== farmAtStart ||
@@ -584,16 +633,24 @@ export function useCareAiProposal({
         });
         return true;
       } catch (err: unknown) {
-        if (isStale()) return false;
-        setAdoptedDraftDetail(null);
+        if (isStale() || draftReplacingPlanIdRef.current !== normalizedReplacing) return false;
         const parsed = parseCareApiError(err);
+        if (options?.keepDraftShellOnError) {
+          setAdoptedDraftDetail((prev) =>
+            prev && prev.head.id.toLowerCase() === planId.toLowerCase()
+              ? { ...prev, prospectiveBudget: null, prospectiveBudgetParseState: 'absent' }
+              : null
+          );
+        } else {
+          setAdoptedDraftDetail(null);
+        }
         if (parsed.status === 401 || parsed.status === 403) {
           onAuthStatusErrorRef.current?.(parsed.status, parsed);
         }
         setDraftReadError(parsed);
         return false;
       } finally {
-        if (!isStale()) {
+        if (!isStale() && draftReplacingPlanIdRef.current === normalizedReplacing) {
           setIsLoadingDraft(false);
         }
       }
@@ -781,8 +838,19 @@ export function useCareAiProposal({
         }
 
         setAiError(null);
+        setProposalReadError(false);
         proposalRef.current = view;
         setProposal(view);
+        if (
+          view.state === 'VALIDATED_DRAFT' &&
+          view.result?.normalizedDraft?.numeric &&
+          view.prospectiveBudgetParseState === 'absent'
+        ) {
+          void readProposalById(view.proposalId, {
+            silent: true,
+            preserveProposalOnReadError: true,
+          });
+        }
         return { ok: true, view };
       } catch (err: unknown) {
         if (isScopeStale()) return { ok: false };
@@ -894,6 +962,7 @@ export function useCareAiProposal({
       makeScopeCheck,
       makeStaleCheck,
       stopPolling,
+      readProposalById,
     ]
   );
 
@@ -901,7 +970,8 @@ export function useCareAiProposal({
     async (
       target: CareAiView,
       expectedCycleVersion: string,
-      ledger: CareLedgerSummary | null
+      profile?: ProfileRevisionRow | null,
+      cycle?: CycleRow | null
     ): Promise<{ ok: boolean; receipt?: OperationReceipt; uncertain?: boolean; conflict?: boolean; staleView?: boolean; error?: CareApiErrorInfo }> => {
       const actorAtStart = activeActorRef.current ?? actorId;
       const farmAtStart = activeFarmRef.current ?? farmId;
@@ -933,18 +1003,36 @@ export function useCareAiProposal({
         return { ok: false };
       }
 
-      if (target.result.normalizedDraft.numeric && ledger?.status !== 'COMPLETE') {
-        const ledgerErr: CareApiErrorInfo = {
+      const nowBeforeAdopt = Date.now();
+      const budgetEval = evaluateProspectiveBudgetForProposal({
+        proposal: target,
+        actorId: actorAtStart,
+        farmId: farmAtStart,
+        zoneId: zoneAtStart,
+        profile: profile ?? null,
+        cycle: cycle ?? null,
+        readError: proposalReadError,
+        nowMs: nowBeforeAdopt,
+      });
+      const expiryBeforeAdopt = checkProposalExpiry(target.expiresAt, nowBeforeAdopt);
+      if (
+        (budgetEval.isNumeric && (!budgetEval.canProceed || expiryBeforeAdopt.expired)) ||
+        (!budgetEval.isNumeric && expiryBeforeAdopt.valid && expiryBeforeAdopt.expired)
+      ) {
+        const previewErr: CareApiErrorInfo = {
           status: 422,
-          code: 'CCP_HISTORY_UNRECONCILED',
-          field: null,
-          retryable: false,
+          code: expiryBeforeAdopt.expired
+            ? 'CCPA_EXPIRED'
+            : budgetEval.reason ?? 'CPB_READ_UNAVAILABLE',
+          field: expiryBeforeAdopt.expired ? 'expiresAt' : 'prospectiveBudget',
+          retryable: budgetEval.canRetryRead,
           readbackRequired: false,
-          message:
-            'Chưa có tổng dinh dưỡng chu kỳ đầy đủ (COMPLETE). Đã khóa tiếp nhận đề xuất có bón phân.',
+          message: expiryBeforeAdopt.expired
+            ? 'Đề xuất AI đã hết hạn hoặc thiếu thời hạn hợp lệ. Không tạo bản nháp mới.'
+            : `${budgetEval.title}. ${budgetEval.description}`,
         };
-        setAiError(ledgerErr);
-        return { ok: false, error: ledgerErr };
+        setAiError(previewErr);
+        return { ok: false, error: previewErr };
       }
 
       const scopeGen = scopeGenRef.current;
@@ -1005,6 +1093,25 @@ export function useCareAiProposal({
           adoptionOpId
         );
         if (isScopeStale()) return { ok: false };
+
+        const expiryBeforePersist = checkProposalExpiry(target.expiresAt, Date.now());
+        if (
+          (Boolean(target.result?.normalizedDraft?.numeric) && expiryBeforePersist.expired) ||
+          (!target.result?.normalizedDraft?.numeric &&
+            expiryBeforePersist.valid &&
+            expiryBeforePersist.expired)
+        ) {
+          const expiredErr: CareApiErrorInfo = {
+            status: 422,
+            code: 'CCPA_EXPIRED',
+            field: 'expiresAt',
+            retryable: false,
+            readbackRequired: false,
+            message: 'Đề xuất AI đã hết hạn trước khi gửi lệnh tạo bản nháp.',
+          };
+          if (!isViewStale()) setAiError(expiredErr);
+          return { ok: false, error: expiredErr, staleView: isViewStale() };
+        }
 
         const pending: PendingCareAiOperation = {
           operationId: signed.envelope.operationId,
@@ -1199,6 +1306,7 @@ export function useCareAiProposal({
       makeStaleCheck,
       loadDraftPlanAfterAdoption,
       readProposalById,
+      proposalReadError,
     ]
   );
 
@@ -1682,8 +1790,19 @@ export function useCareAiProposal({
           setPendingOp(null);
         }
         if (isViewStale()) return { ok: false, staleView: true };
+        setProposalReadError(false);
         proposalRef.current = view;
         setProposal(view);
+        if (
+          view.state === 'VALIDATED_DRAFT' &&
+          view.result?.normalizedDraft?.numeric &&
+          view.prospectiveBudgetParseState === 'absent'
+        ) {
+          void readProposalById(view.proposalId, {
+            silent: true,
+            preserveProposalOnReadError: true,
+          });
+        }
         return { ok: true, view };
       }
 
@@ -1870,6 +1989,9 @@ export function useCareAiProposal({
     setHistoricalReceipt(null);
     setAdoptedDraftDetail(null);
     setDraftReadError(null);
+    draftReplacingPlanIdRef.current = null;
+    setDraftReplacingPlanId(null);
+    setProposalReadError(false);
     setRuleDetail(null);
     setExecutionChain(null);
     aiErrorRef.current = null;
@@ -1963,7 +2085,8 @@ export function useCareAiProposal({
   // F3: Resolve & verify the exact plan created by an ADOPTED proposal via adoptionOperationId receipt -> plan detail
   const openAdoptedDraftForProposal = useCallback(
     async (
-      targetProposal?: CareAiView | null
+      targetProposal?: CareAiView | null,
+      options?: { replacingPlanId?: string | null; forceReload?: boolean; keepDraftShellOnError?: boolean }
     ): Promise<{ ok: boolean; detail?: CarePlanDetail; receipt?: OperationReceipt; error?: CareApiErrorInfo }> => {
       const target = targetProposal ?? proposalRef.current;
       const actorAtStart = activeActorRef.current ?? actorId;
@@ -2004,6 +2127,8 @@ export function useCareAiProposal({
       const existingPlanId =
         typeof historicalReceipt?.result?.planId === 'string' ? historicalReceipt.result.planId : null;
       if (
+        !options?.forceReload &&
+        (options?.replacingPlanId ?? null) === draftReplacingPlanIdRef.current &&
         adoptedDraftDetail &&
         historicalReceipt &&
         historicalReceipt.operationId.toLowerCase() === adoptionOpId.toLowerCase() &&
@@ -2013,14 +2138,28 @@ export function useCareAiProposal({
         adoptedDraftDetail.head.farm_id === farmAtStart &&
         adoptedDraftDetail.head.zone_id === zoneAtStart &&
         (!adoptedDraftDetail.revision?.snapshot?.aiProposalId ||
-          adoptedDraftDetail.revision.snapshot.aiProposalId.toLowerCase() === target.proposalId.toLowerCase())
+          adoptedDraftDetail.revision.snapshot.aiProposalId.toLowerCase() === target.proposalId.toLowerCase()) &&
+        (!adoptedDraftDetail.revision?.snapshot?.numeric ||
+          (adoptedDraftDetail.prospectiveBudgetParseState === 'valid' &&
+            adoptedDraftDetail.prospectiveBudget?.status === 'READY'))
       ) {
         setDraftReadError(null);
         return { ok: true, detail: adoptedDraftDetail, receipt: historicalReceipt };
       }
 
+      const rawReplacing = options?.replacingPlanId ?? null;
+      const normalizedReplacing =
+        typeof rawReplacing === 'string' && rawReplacing.trim().length > 0
+          ? rawReplacing.trim().toLowerCase()
+          : null;
+      if (normalizedReplacing && !isValidUuid(normalizedReplacing)) {
+        return { ok: false };
+      }
+
       draftAbortRef.current?.abort();
       const draftGenAtStart = ++draftGenRef.current;
+      draftReplacingPlanIdRef.current = normalizedReplacing;
+      setDraftReplacingPlanId(normalizedReplacing);
       const controller = new AbortController();
       draftAbortRef.current = controller;
 
@@ -2039,11 +2178,20 @@ export function useCareAiProposal({
       const isAdoptedStale = () =>
         baseStale() ||
         draftGenRef.current !== draftGenAtStart ||
+        draftReplacingPlanIdRef.current !== normalizedReplacing ||
         urlAtStart !== activeUrlProposalIdRef.current ||
         (proposalRef.current !== null &&
           proposalRef.current.proposalId.toLowerCase() !== target.proposalId.toLowerCase());
 
-      setAdoptedDraftDetail(null);
+      if (options?.keepDraftShellOnError && adoptedDraftDetail) {
+        setAdoptedDraftDetail((prev) =>
+          prev
+            ? { ...prev, prospectiveBudget: null, prospectiveBudgetParseState: 'absent' }
+            : null
+        );
+      } else {
+        setAdoptedDraftDetail(null);
+      }
       setDraftReadError(null);
       setIsLoadingDraft(true);
 
@@ -2091,7 +2239,8 @@ export function useCareAiProposal({
           farmAtStart,
           resultPlanId.toLowerCase(),
           zoneAtStart,
-          controller.signal
+          controller.signal,
+          normalizedReplacing
         );
         if (isAdoptedStale()) return { ok: false };
 
@@ -2127,7 +2276,15 @@ export function useCareAiProposal({
         return { ok: true, detail, receipt };
       } catch (err: unknown) {
         if (isAdoptedStale()) return { ok: false };
-        setAdoptedDraftDetail(null);
+        if (options?.keepDraftShellOnError) {
+          setAdoptedDraftDetail((prev) =>
+            prev
+              ? { ...prev, prospectiveBudget: null, prospectiveBudgetParseState: 'absent' }
+              : null
+          );
+        } else {
+          setAdoptedDraftDetail(null);
+        }
         const parsed = parseCareApiError(err);
         if (parsed.status === 401 || parsed.status === 403) {
           onAuthStatusErrorRef.current?.(parsed.status, parsed);
@@ -2144,9 +2301,20 @@ export function useCareAiProposal({
   );
 
   const retryLoadDraftPlan = useCallback(
-    async (planId?: string): Promise<boolean> => {
+    async (
+      planId?: string,
+      options?: { replacingPlanId?: string | null; keepDraftShellOnError?: boolean }
+    ): Promise<boolean> => {
+      const targetReplacing =
+        options && 'replacingPlanId' in options
+          ? options.replacingPlanId ?? null
+          : draftReplacingPlanIdRef.current;
       if (proposalRef.current?.state === 'ADOPTED' && !planId) {
-        const res = await openAdoptedDraftForProposal(proposalRef.current);
+        const res = await openAdoptedDraftForProposal(proposalRef.current, {
+          replacingPlanId: targetReplacing,
+          forceReload: true,
+          keepDraftShellOnError: options?.keepDraftShellOnError,
+        });
         return res.ok;
       }
       const actorAtStart = activeActorRef.current ?? actorId;
@@ -2159,28 +2327,40 @@ export function useCareAiProposal({
       if (!actorAtStart || !farmAtStart || !zoneAtStart || fixtureState) return false;
       const targetPlanId =
         planId ??
+        adoptedDraftDetail?.head.id ??
         (historicalReceipt?.result?.planId as string | undefined) ??
         null;
       if (!targetPlanId || !isValidUuid(targetPlanId)) return false;
-      const isStale = makeStaleCheck(
+      draftAbortRef.current?.abort();
+      const draftGenAtStart = ++draftGenRef.current;
+      const controller = new AbortController();
+      draftAbortRef.current = controller;
+      const baseStale = makeStaleCheck(
         scopeGen,
         scopeAtStart,
         actorAtStart,
         farmAtStart,
         zoneAtStart,
-        undefined,
+        controller.signal,
         undefined,
         undefined,
         viewGenAtStart,
         urlAtStart
       );
+      const isStale = () =>
+        baseStale() || draftGenRef.current !== draftGenAtStart;
       return loadDraftPlanAfterAdoption(
         targetPlanId,
         actorAtStart,
         farmAtStart,
         zoneAtStart,
         isStale,
-        proposalRef.current?.proposalId
+        proposalRef.current?.proposalId,
+        controller.signal,
+        {
+          replacingPlanId: targetReplacing,
+          keepDraftShellOnError: options?.keepDraftShellOnError,
+        }
       );
     },
     [
@@ -2188,6 +2368,7 @@ export function useCareAiProposal({
       farmId,
       zoneId,
       fixtureState,
+      adoptedDraftDetail,
       historicalReceipt,
       makeStaleCheck,
       loadDraftPlanAfterAdoption,
@@ -2235,6 +2416,8 @@ export function useCareAiProposal({
     adoptedDraftDetail,
     draftReadError,
     isLoadingDraft,
+    draftReplacingPlanId,
+    proposalReadError,
     ruleDetail,
     executionChain,
     aiError,
