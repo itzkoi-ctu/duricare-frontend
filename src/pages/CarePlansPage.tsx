@@ -583,6 +583,24 @@ export default function CarePlansPage() {
     }
   };
 
+  const handleOpenAiFromManual = () => {
+    workspace.clearApiError();
+    aiWorkspace.clearAiError();
+    setStatusFlash(null);
+    setRecoveryOriginSection(null);
+    if (matchingPendingAiOp || !aiWorkspace.startFreshProposalDraft()) {
+      setSection('ai-recovery');
+      return;
+    }
+    setAiRequestDraft(null);
+    setCancelRacedState(null);
+    pageViewScopeRef.current.generation += 1;
+    setSection('ai-request');
+    if (routeProposalId || routePlanId || !isAiRoute) {
+      navigate(buildCareAiUrl(null));
+    }
+  };
+
   const handleStepNav = (step: 'profile' | 'cycle' | 'draft' | 'review') => {
     if (step === 'profile') setSection('profile');
     else if (step === 'cycle') setSection('cycle');
@@ -962,6 +980,7 @@ export default function CarePlansPage() {
                   profile={workspace.context?.profile ?? null}
                   cycle={workspace.context?.cycle ?? null}
                   rules={workspace.rules}
+                  ruleClassification={workspace.ruleClassification}
                   isMutating={workspace.isMutating}
                   serverError={workspace.apiError}
                   onSelectStep={handleStepNav}
@@ -977,6 +996,8 @@ export default function CarePlansPage() {
                     setRecoveryOriginSection(null);
                     setSection('manual');
                   }}
+                  onOpenAiRequest={handleOpenAiFromManual}
+                  onRetryRuleDetails={() => void workspace.retryRuleDetails()}
                   onSaveDraft={async (payload, summary) => {
                     const isStale = beginPageAsyncScope();
                     const res = await workspace.submitCommand('SAVE_DRAFT', payload, summary);
@@ -1286,12 +1307,16 @@ export default function CarePlansPage() {
                 <CareAiProposalReviewPanel
                   key={`${aiWorkspace.proposal.proposalId}:${aiWorkspace.proposal.state}:${aiFixtureState ?? ''}`}
                   proposal={aiWorkspace.proposal}
+                  actorId={aiFx ? '1' : user?.id ?? null}
+                  profile={activeContext?.profile ?? null}
+                  cycle={activeContext?.cycle ?? null}
                   requestedKinds={aiWorkspace.activeProposalRequestedKinds}
                   capabilities={activeCapabilities}
                   ledger={activeLedger}
                   rules={activeRules}
                   historicalReceipt={aiWorkspace.historicalReceipt}
                   isLoadingProposal={aiWorkspace.isLoadingProposal}
+                  isReadError={aiWorkspace.proposalReadError}
                   isSubmitting={aiWorkspace.isSubmitting}
                   activeMutation={aiWorkspace.activeMutation}
                   aiError={aiWorkspace.aiError}
@@ -1311,13 +1336,19 @@ export default function CarePlansPage() {
                     const res = await aiWorkspace.adoptProposal(
                       aiWorkspace.proposal,
                       activeContext.cycle.version,
-                      activeLedger
+                      activeContext.profile ?? null,
+                      activeContext.cycle
                     );
                     if (isStale() || res.staleView) return { ok: false };
                     if (res.uncertain) {
                       setSection('ai-recovery');
                     }
                     return { ok: res.ok };
+                  }}
+                  onRetryProposalRead={() => {
+                    if (aiWorkspace.proposal) {
+                      void aiWorkspace.readProposalById(aiWorkspace.proposal.proposalId);
+                    }
                   }}
                   onConfirmCancel={async () => {
                     if (!aiWorkspace.proposal) return { ok: false };
@@ -1512,20 +1543,64 @@ export default function CarePlansPage() {
                   );
                 }
 
+                const activeReplacingForView = isAiAdoptedReview
+                  ? aiWorkspace.draftReplacingPlanId
+                  : workspace.activeReplacingPlanId;
+
                 return (
           <CareDraftReviewAndAccept
             key={
               reviewPlanDetail
-                ? `${reviewPlanDetail.head.id}:${reviewPlanDetail.head.version}:${reviewPlanDetail.head.state}:${aiFixtureState ?? fixtureState ?? ''}`
+                ? `${reviewPlanDetail.head.id}:${reviewPlanDetail.head.version}:${reviewPlanDetail.head.state}:${activeReplacingForView ?? 'none'}:${aiFixtureState ?? fixtureState ?? ''}`
                 : `empty-review:${aiFixtureState ?? fixtureState ?? ''}`
             }
             planDetail={reviewPlanDetail}
             replacedPlanDetail={workspace.activeCyclePlanDetail}
             activePlans={workspace.plans}
+            actorId={anyFixtureActive ? '1' : user?.id ?? null}
+            profile={activeContext?.profile ?? null}
             cycle={activeContext?.cycle ?? null}
             rules={activeRules}
             completedTotal={completedTotal}
             reservedTotal={reservedTotal}
+            selectedReplacingPlanId={
+              aiFx || fx ? null : activeReplacingForView
+            }
+            onSelectReplacingPlanId={(nextReplacingId) => {
+              if (aiFx || fx || !reviewPlanDetail) return;
+              if (isAiAdoptedReview) {
+                void aiWorkspace.retryLoadDraftPlan(reviewPlanDetail.head.id, {
+                  replacingPlanId: nextReplacingId,
+                  keepDraftShellOnError: true,
+                });
+              } else {
+                void workspace.fetchPlanDetailById(reviewPlanDetail.head.id, {
+                  replacingPlanId: nextReplacingId,
+                });
+              }
+            }}
+            isLoadingPreview={
+              !aiFx && !fx && (isAiAdoptedReview ? aiWorkspace.isLoadingDraft : workspace.isLoadingPlanDetail)
+            }
+            previewReadError={
+              !aiFx &&
+              !fx &&
+              Boolean(isAiAdoptedReview ? aiWorkspace.draftReadError : workspace.planDetailError)
+            }
+            onRetryPreviewRead={() => {
+              if (aiFx || fx || !reviewPlanDetail) return;
+              if (isAiAdoptedReview) {
+                void aiWorkspace.retryLoadDraftPlan(reviewPlanDetail.head.id, {
+                  replacingPlanId: aiWorkspace.draftReplacingPlanId,
+                  keepDraftShellOnError: true,
+                });
+              } else {
+                void workspace.fetchPlanDetailById(reviewPlanDetail.head.id, {
+                  replacingPlanId: workspace.activeReplacingPlanId,
+                });
+              }
+            }}
+            onGoCycleReconcile={() => setSection('cycle')}
             isMutating={workspace.isMutating}
             serverError={workspace.apiError}
             initialUnknownBudget={fx?.initialReviewUnknown}
@@ -1713,6 +1788,7 @@ export default function CarePlansPage() {
             tasks={workspace.tasks}
             tasksHasMore={workspace.tasksHasMore}
             rules={workspace.rules}
+            ruleClassification={workspace.ruleClassification}
             selectedTask={selectedTask}
             eligibilityByTaskId={workspace.eligibilityByTaskId}
             activeTab={calendarTab}
@@ -1741,6 +1817,14 @@ export default function CarePlansPage() {
               else if (!workspace.context?.cycle || workspace.context.cycle.history_epoch !== workspace.context.cycle.reconciled_epoch) setSection('cycle');
               else setSection('manual');
             }}
+            onOpenFertilizer={() => {
+              setRecoveryOriginSection(null);
+              if (!workspace.context?.profile) setSection('profile');
+              else if (!workspace.context?.cycle || workspace.context.cycle.history_epoch !== workspace.context.cycle.reconciled_epoch) setSection('cycle');
+              else setSection('fertilizer');
+            }}
+            onOpenAiRequestFromRule={handleOpenAiFromManual}
+            onRetryRuleDetails={() => void workspace.retryRuleDetails()}
             onOpenAiPropose={() => {
               workspace.clearApiError();
               aiWorkspace.clearAiError();

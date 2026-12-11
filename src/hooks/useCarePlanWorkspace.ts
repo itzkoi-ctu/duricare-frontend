@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   executeCareOperationRaw,
   getCareCapabilities,
@@ -6,6 +6,7 @@ import {
   getCarePlanDetail,
   getCarePlans,
   getCareReminderPreference,
+  getCareRuleDetail,
   getCareRules,
   getCareTasks,
   getCareZoneContext,
@@ -13,16 +14,19 @@ import {
   parseCareApiError,
 } from '../api/carePlans';
 import { getTelegramStatus } from '../api/notifications';
-import { buildSignedCommand } from '../utils/carePlanCanonical';
+import { buildSignedCommand, isValidUuid } from '../utils/carePlanCanonical';
 import {
   addDaysIsoDate,
+  isValidIsoDate,
   todayHoChiMinhDate,
 } from '../utils/carePlanDecimal';
+import { classifyCareRules, type CareRuleClassification } from '../utils/careRuleClassification';
 import {
   clearPendingCareOperation,
   loadPendingCareOperation,
   savePendingCareOperation,
 } from '../utils/careRecoveryStorage';
+import type { CareAiRuleDetailView } from '../types/careAiProposal';
 import type {
   CapabilitiesView,
   CareApiErrorInfo,
@@ -89,6 +93,9 @@ export function useCarePlanWorkspace({
   const [plansNextAfterId, setPlansNextAfterId] = useState<string | null>(null);
   const [activePlanDetail, setActivePlanDetail] = useState<CarePlanDetail | null>(null);
   const [activeCyclePlanDetail, setActiveCyclePlanDetail] = useState<CarePlanDetail | null>(null);
+  const [isLoadingPlanDetail, setIsLoadingPlanDetail] = useState(false);
+  const [planDetailError, setPlanDetailError] = useState<CareApiErrorInfo | null>(null);
+  const [activeReplacingPlanId, setActiveReplacingPlanId] = useState<string | null>(null);
   const [tasks, setTasks] = useState<CareTaskRow[]>([]);
   const [tasksHasMore, setTasksHasMore] = useState(false);
   const [tasksNextAfterId, setTasksNextAfterId] = useState<string | null>(null);
@@ -103,16 +110,36 @@ export function useCarePlanWorkspace({
   const [apiError, setApiError] = useState<CareApiErrorInfo | null>(null);
   const [isMutating, setIsMutating] = useState(false);
   const [fixtureMeta, setFixtureMeta] = useState<CareFixtureScenario | null>(null);
+  const scopeSignature = `${String(actorId ?? 'anon')}|${farmId ?? ''}|${zoneId ?? ''}|${defaultFrom}|${defaultTo}|${fixtureState ?? ''}`;
+  const [ruleDetailState, setRuleDetailState] = useState<{
+    scopeSignature: string;
+    forDate: string;
+    loading: boolean;
+    detailsById: Record<string, CareAiRuleDetailView>;
+    errorsById: Record<string, CareApiErrorInfo>;
+  }>({
+    scopeSignature,
+    forDate: defaultFrom,
+    loading: false,
+    detailsById: {},
+    errorsById: {},
+  });
 
   const loadGenerationRef = useRef(0);
   const scopeGenerationRef = useRef(0);
+  const ruleDetailGenRef = useRef(0);
+  const planDetailGenRef = useRef(0);
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
+  const ruleDetailAbortRef = useRef<AbortController | null>(null);
+  const planDetailAbortRef = useRef<AbortController | null>(null);
   const mutationAbortRef = useRef<AbortController | null>(null);
   const mutatingScopeRef = useRef<string | null>(null);
   const pendingRef = useRef<PendingCareOperation | null>(pendingOperation);
+  const rulesRef = useRef<CareRuleSummary[]>(rules);
+  const activeRuleForDateRef = useRef<string>(defaultFrom);
+  const activeReplacingPlanIdRef = useRef<string | null>(null);
 
-  const scopeSignature = `${String(actorId ?? 'anon')}|${farmId ?? ''}|${zoneId ?? ''}|${defaultFrom}|${defaultTo}|${fixtureState ?? ''}`;
   const activeScopeRef = useRef(scopeSignature);
   const activeActorRef = useRef<number | string | null | undefined>(actorId);
   const activeFarmRef = useRef<string | null>(farmId);
@@ -123,11 +150,16 @@ export function useCarePlanWorkspace({
     activeActorRef.current = actorId;
     activeFarmRef.current = farmId;
     activeZoneRef.current = zoneId;
-  }, [scopeSignature, actorId, farmId, zoneId]);
+    activeRuleForDateRef.current = defaultFrom;
+  }, [scopeSignature, actorId, farmId, zoneId, defaultFrom]);
 
   useLayoutEffect(() => {
     pendingRef.current = pendingOperation;
   }, [pendingOperation]);
+
+  useLayoutEffect(() => {
+    rulesRef.current = rules;
+  }, [rules]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -135,7 +167,11 @@ export function useCarePlanWorkspace({
       mountedRef.current = false;
       scopeGenerationRef.current += 1;
       loadGenerationRef.current += 1;
+      ruleDetailGenRef.current += 1;
+      planDetailGenRef.current += 1;
       abortRef.current?.abort();
+      ruleDetailAbortRef.current?.abort();
+      planDetailAbortRef.current?.abort();
       mutationAbortRef.current?.abort();
       mutatingScopeRef.current = null;
     };
@@ -145,7 +181,9 @@ export function useCarePlanWorkspace({
   useEffect(() => {
     scopeGenerationRef.current += 1;
     loadGenerationRef.current += 1;
+    ruleDetailGenRef.current += 1;
     abortRef.current?.abort();
+    ruleDetailAbortRef.current?.abort();
     mutationAbortRef.current?.abort();
     mutatingScopeRef.current = null;
     setIsMutating(false);
@@ -159,6 +197,14 @@ export function useCarePlanWorkspace({
     setActiveCyclePlanDetail(null);
     setTasks([]);
     setRules([]);
+    rulesRef.current = [];
+    setRuleDetailState({
+      scopeSignature,
+      forDate: defaultFrom,
+      loading: false,
+      detailsById: {},
+      errorsById: {},
+    });
     setReminderPreference(null);
     setTelegramLinked(null);
     if (fixtureState) {
@@ -167,16 +213,124 @@ export function useCarePlanWorkspace({
     const pending = loadPendingCareOperation(actorId, farmId, zoneId);
     pendingRef.current = pending;
     setPendingOperation(pending);
-  }, [actorId, farmId, zoneId, fixtureState]);
+  }, [actorId, farmId, zoneId, fixtureState, scopeSignature, defaultFrom]);
+
+  const loadRuleDetailsForRules = useCallback(
+    async (
+      ruleSummaries: CareRuleSummary[],
+      options?: { forDate?: string; loadGen?: number }
+    ): Promise<void> => {
+      ruleDetailAbortRef.current?.abort();
+      const detailGen = ++ruleDetailGenRef.current;
+      const scopeGen = scopeGenerationRef.current;
+      const actorAtStart = activeActorRef.current ?? actorId;
+      const farmAtStart = activeFarmRef.current ?? farmId;
+      const zoneAtStart = activeZoneRef.current ?? zoneId;
+      const scopeAtStart = activeScopeRef.current;
+      const targetDate =
+        options?.forDate && isValidIsoDate(options.forDate)
+          ? options.forDate
+          : defaultFrom;
+      activeRuleForDateRef.current = targetDate;
+
+      const approved = ruleSummaries.filter((r) => r.reviewState === 'APPROVED');
+      if (
+        fixtureState ||
+        !actorAtStart ||
+        !farmAtStart ||
+        !zoneAtStart ||
+        approved.length === 0
+      ) {
+        setRuleDetailState({
+          scopeSignature: scopeAtStart,
+          forDate: targetDate,
+          loading: false,
+          detailsById: {},
+          errorsById: {},
+        });
+        return;
+      }
+
+      const detailController = new AbortController();
+      ruleDetailAbortRef.current = detailController;
+
+      const isStaleDetail = (sig?: AbortSignal) =>
+        !mountedRef.current ||
+        Boolean(sig?.aborted) ||
+        ruleDetailGenRef.current !== detailGen ||
+        scopeGenerationRef.current !== scopeGen ||
+        activeScopeRef.current !== scopeAtStart ||
+        activeActorRef.current !== actorAtStart ||
+        activeFarmRef.current !== farmAtStart ||
+        activeZoneRef.current !== zoneAtStart ||
+        activeRuleForDateRef.current !== targetDate ||
+        (options?.loadGen !== undefined && loadGenerationRef.current !== options.loadGen);
+
+      setRuleDetailState({
+        scopeSignature: scopeAtStart,
+        forDate: targetDate,
+        loading: true,
+        detailsById: {},
+        errorsById: {},
+      });
+
+      const settled = await Promise.allSettled(
+        approved.map((item) =>
+          getCareRuleDetail(
+            farmAtStart,
+            zoneAtStart,
+            item.ruleRevisionId,
+            targetDate,
+            detailController.signal
+          )
+        )
+      );
+
+      if (isStaleDetail(detailController.signal)) return;
+
+      const detailsById: Record<string, CareAiRuleDetailView> = {};
+      const errorsById: Record<string, CareApiErrorInfo> = {};
+      approved.forEach((item, idx) => {
+        const result = settled[idx];
+        if (result.status === 'fulfilled') {
+          detailsById[item.ruleRevisionId] = result.value;
+        } else {
+          errorsById[item.ruleRevisionId] = parseCareApiError(result.reason);
+        }
+      });
+
+      setRuleDetailState({
+        scopeSignature: scopeAtStart,
+        forDate: targetDate,
+        loading: false,
+        detailsById,
+        errorsById,
+      });
+    },
+    [actorId, farmId, zoneId, defaultFrom, fixtureState]
+  );
+
+  const retryRuleDetails = useCallback(
+    async (forDateOverride?: string) => {
+      await loadRuleDetailsForRules(rulesRef.current, { forDate: forDateOverride });
+    },
+    [loadRuleDetailsForRules]
+  );
 
   const loadWorkspace = useCallback(async (options?: { background?: boolean }) => {
     abortRef.current?.abort();
+    planDetailAbortRef.current?.abort();
+    planDetailGenRef.current += 1;
     const loadGen = ++loadGenerationRef.current;
     const scopeGen = scopeGenerationRef.current;
     const scopeAtStart = scopeSignature;
     const actorAtStart = actorId;
     const farmAtStart = farmId;
     const zoneAtStart = zoneId;
+    activeReplacingPlanIdRef.current = null;
+    setActiveReplacingPlanId(null);
+    setPlanDetailError(null);
+    setIsLoadingPlanDetail(false);
 
     const isStaleLoad = (sig?: AbortSignal) =>
       !mountedRef.current ||
@@ -290,6 +444,8 @@ export function useCarePlanWorkspace({
       setTasksNextAfterId(tasksPage.nextAfterId);
 
       setRules(rulesPage.items);
+      rulesRef.current = rulesPage.items;
+      void loadRuleDetailsForRules(rulesPage.items, { forDate: defaultFrom, loadGen });
 
       // Load reminder preference + telegram link independently without failing workspace
       const [prefRes, tgRes] = await Promise.allSettled([
@@ -330,7 +486,13 @@ export function useCarePlanWorkspace({
       setStatus('ready');
     } catch (err: unknown) {
       if (isStaleLoad(controller.signal)) return;
+      ruleDetailAbortRef.current?.abort();
+      ruleDetailGenRef.current += 1;
       const parsed = parseCareApiError(err);
+      setActivePlanDetail((prev) =>
+        prev ? { ...prev, prospectiveBudget: null, prospectiveBudgetParseState: 'absent' } : null
+      );
+      setPlanDetailError(parsed);
       setApiError(parsed);
       if (parsed.status === 401) {
         setStatus('session_expired');
@@ -342,7 +504,7 @@ export function useCarePlanWorkspace({
         setStatus('load_error');
       }
     }
-  }, [actorId, farmId, zoneId, planIdParam, defaultFrom, defaultTo, fixtureState, scopeSignature]);
+  }, [actorId, farmId, zoneId, planIdParam, defaultFrom, defaultTo, fixtureState, scopeSignature, loadRuleDetailsForRules]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -389,8 +551,37 @@ export function useCarePlanWorkspace({
   }, [farmId, zoneId, plansNextAfterId, fixtureState, scopeSignature]);
 
   const fetchPlanDetailById = useCallback(
-    async (planId: string): Promise<boolean> => {
-      if (!farmId || !zoneId || fixtureState) return false;
+    async (
+      planId: string,
+      options?: { replacingPlanId?: string | null }
+    ): Promise<boolean> => {
+      if (!farmId || !zoneId || fixtureState || !isValidUuid(planId.toLowerCase())) {
+        return false;
+      }
+      const normalizedPlanId = planId.toLowerCase();
+      const rawReplacing = options?.replacingPlanId ?? null;
+      const normalizedReplacing =
+        typeof rawReplacing === 'string' && rawReplacing.trim().length > 0
+          ? rawReplacing.trim().toLowerCase()
+          : null;
+      if (normalizedReplacing && !isValidUuid(normalizedReplacing)) {
+        return false;
+      }
+
+      planDetailAbortRef.current?.abort();
+      const detailGen = ++planDetailGenRef.current;
+      const controller = new AbortController();
+      planDetailAbortRef.current = controller;
+      activeReplacingPlanIdRef.current = normalizedReplacing;
+      setActiveReplacingPlanId(normalizedReplacing);
+      setPlanDetailError(null);
+      setIsLoadingPlanDetail(true);
+      setActivePlanDetail((prev) =>
+        prev && prev.head.id.toLowerCase() === normalizedPlanId
+          ? { ...prev, prospectiveBudget: null, prospectiveBudgetParseState: 'absent' }
+          : prev
+      );
+
       const loadGen = loadGenerationRef.current;
       const scopeGen = scopeGenerationRef.current;
       const actorAtStart = activeActorRef.current ?? actorId;
@@ -399,22 +590,49 @@ export function useCarePlanWorkspace({
       const scopeAtStart = activeScopeRef.current;
       const isStale = () =>
         !mountedRef.current ||
+        controller.signal.aborted ||
+        planDetailGenRef.current !== detailGen ||
         loadGenerationRef.current !== loadGen ||
         scopeGenerationRef.current !== scopeGen ||
         activeScopeRef.current !== scopeAtStart ||
         activeActorRef.current !== actorAtStart ||
         activeFarmRef.current !== farmAtStart ||
-        activeZoneRef.current !== zoneAtStart;
+        activeZoneRef.current !== zoneAtStart ||
+        activeReplacingPlanIdRef.current !== normalizedReplacing;
       try {
-        const detail = await getCarePlanDetail(farmAtStart, planId, zoneAtStart, abortRef.current?.signal);
+        const detail = await getCarePlanDetail(
+          farmAtStart,
+          normalizedPlanId,
+          zoneAtStart,
+          controller.signal,
+          normalizedReplacing
+        );
         if (isStale()) return false;
+        if (
+          detail.head.id.toLowerCase() !== normalizedPlanId ||
+          detail.head.farm_id !== farmAtStart ||
+          detail.head.zone_id !== zoneAtStart
+        ) {
+          return false;
+        }
         setActivePlanDetail(detail);
         return true;
       } catch (err) {
         if (!isStale()) {
-          setApiError(parseCareApiError(err));
+          const parsed = parseCareApiError(err);
+          setActivePlanDetail((prev) =>
+            prev && prev.head.id.toLowerCase() === normalizedPlanId
+              ? { ...prev, prospectiveBudget: null, prospectiveBudgetParseState: 'absent' }
+              : prev
+          );
+          setPlanDetailError(parsed);
+          setApiError(parsed);
         }
         return false;
+      } finally {
+        if (!isStale()) {
+          setIsLoadingPlanDetail(false);
+        }
       }
     },
     [actorId, farmId, zoneId, fixtureState]
@@ -827,6 +1045,30 @@ export function useCarePlanWorkspace({
     return true;
   }, [actorId, farmId, zoneId]);
 
+  const scopedRuleDetailState =
+    ruleDetailState.scopeSignature === scopeSignature
+      ? ruleDetailState
+      : {
+          scopeSignature,
+          forDate: defaultFrom,
+          loading: false,
+          detailsById: {},
+          errorsById: {},
+        };
+
+  const ruleClassification: CareRuleClassification = useMemo(
+    () =>
+      classifyCareRules({
+        summaries: rules,
+        detailsById: scopedRuleDetailState.detailsById,
+        detailErrorsById: scopedRuleDetailState.errorsById,
+        isLoadingDetails: scopedRuleDetailState.loading,
+        forDate: scopedRuleDetailState.forDate,
+        isFixture: Boolean(fixtureState),
+      }),
+    [rules, scopedRuleDetailState, fixtureState]
+  );
+
   return {
     status,
     capabilities,
@@ -835,10 +1077,14 @@ export function useCarePlanWorkspace({
     plansHasMore,
     activePlanDetail,
     activeCyclePlanDetail,
+    isLoadingPlanDetail,
+    planDetailError,
+    activeReplacingPlanId,
     tasks,
     tasksHasMore,
     eligibilityByTaskId,
     rules,
+    ruleClassification,
     reminderPreference,
     telegramLinked,
     pendingOperation,
@@ -849,6 +1095,7 @@ export function useCarePlanWorkspace({
     defaultFrom,
     defaultTo,
     loadWorkspace,
+    retryRuleDetails,
     loadMoreTasks,
     loadMorePlans,
     fetchPlanDetailById,

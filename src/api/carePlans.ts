@@ -21,6 +21,7 @@ import {
 } from '../types/careAiProposal';
 import { isValidUuid } from '../utils/carePlanCanonical';
 import { isCanonicalDecimalInt, isValidIsoDate } from '../utils/carePlanDecimal';
+import { parseProspectiveBudget } from '../utils/prospectiveBudget';
 
 export interface CarePageResponse<T> {
   farmId?: string;
@@ -211,19 +212,37 @@ export async function getCarePlanDetail(
   farmId: string,
   planId: string,
   zoneId?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  replacingPlanId?: string | null
 ): Promise<CarePlanDetail> {
   if (!isValidUuid(planId)) {
     throw new Error('Invalid planId');
   }
+  const normalizedReplacing =
+    typeof replacingPlanId === 'string' && replacingPlanId.trim().length > 0
+      ? replacingPlanId.trim().toLowerCase()
+      : null;
+  if (normalizedReplacing && !isValidUuid(normalizedReplacing)) {
+    throw new Error('Invalid replacingPlanId');
+  }
+  const params: Record<string, string> = { farmId, zoneId: zoneId ?? '0' };
+  if (normalizedReplacing) {
+    params.replacingPlanId = normalizedReplacing;
+  }
   const response = await client.get<CarePlanDetail>(
     `/v2/care/plans/${encodeURIComponent(planId)}`,
     {
-      params: { farmId, zoneId: zoneId ?? '0' },
+      params,
       signal,
     }
   );
-  return response.data;
+  const rawData = response.data as CarePlanDetail & { prospectiveBudget?: unknown };
+  const parsedPreview = parseProspectiveBudget(rawData?.prospectiveBudget);
+  return {
+    ...rawData,
+    prospectiveBudget: parsedPreview.preview,
+    prospectiveBudgetParseState: parsedPreview.state,
+  };
 }
 
 export async function getCareTasks(

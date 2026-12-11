@@ -8,14 +8,14 @@ import type {
   CareRuleSummary,
   CycleRow,
   NutrientsDecimal,
+  ProfileRevisionRow,
 } from '../../types/carePlan';
 import { normalizeCareText, validateCareText } from '../../utils/carePlanCanonical';
 import {
-  computeBudgetProjection,
   formatDecimalDisplay,
   formatIsoDateDisplay,
-  ZERO_NUTRIENTS,
 } from '../../utils/carePlanDecimal';
+import { evaluateProspectiveBudgetForDraft } from '../../utils/prospectiveBudget';
 import {
   CareBadge,
   CareEvidenceDisclosure,
@@ -25,15 +25,24 @@ import {
   CareTechnicalDetails,
   type StepKey,
 } from './CareCommon';
+import { CareProspectiveBudgetSection } from './CareProspectiveBudgetSection';
 
 export function CareDraftReviewAndAccept({
   planDetail,
   replacedPlanDetail = null,
   activePlans,
+  actorId = null,
+  profile = null,
   cycle,
   rules,
   completedTotal,
   reservedTotal,
+  selectedReplacingPlanId = null,
+  onSelectReplacingPlanId,
+  isLoadingPreview = false,
+  previewReadError = false,
+  onRetryPreviewRead,
+  onGoCycleReconcile,
   isMutating,
   serverError,
   initialUnknownBudget = false,
@@ -51,10 +60,18 @@ export function CareDraftReviewAndAccept({
   planDetail: CarePlanDetail | null;
   replacedPlanDetail?: CarePlanDetail | null;
   activePlans: CarePlanHeadRow[];
+  actorId?: number | string | null;
+  profile?: ProfileRevisionRow | null;
   cycle: CycleRow | null;
   rules: CareRuleSummary[];
   completedTotal: NutrientsDecimal | null;
   reservedTotal: NutrientsDecimal | null;
+  selectedReplacingPlanId?: string | null;
+  onSelectReplacingPlanId?: (planId: string | null) => void;
+  isLoadingPreview?: boolean;
+  previewReadError?: boolean;
+  onRetryPreviewRead?: () => void;
+  onGoCycleReconcile?: () => void;
   isMutating: boolean;
   serverError: CareApiErrorInfo | null;
   initialUnknownBudget?: boolean;
@@ -106,59 +123,66 @@ export function CareDraftReviewAndAccept({
   const snap = revision.snapshot;
   const isAiAdoptedDraft = Boolean(snap.aiProposalId || snap.aiContext);
   const targetCycleId = cycle?.id ?? head.cycle_id;
-  const activeOtherPlan =
-    activePlans.find(
-      (p) => p.state === 'ACTIVE' && p.id !== head.id && p.cycle_id === targetCycleId
-    ) ?? null;
+  const otherActivePlansOnCycle = activePlans.filter(
+    (p) => p.state === 'ACTIVE' && p.id !== head.id && p.cycle_id === targetCycleId
+  );
   const matchedRule = snap.ruleRevisionId
     ? rules.find((r) => r.ruleRevisionId === snap.ruleRevisionId) ?? null
     : null;
   const ceiling = cycle?.document?.ceilingTotal ?? null;
-  const candidateNutrients = snap.reservationTotal ?? ZERO_NUTRIENTS;
 
-  const oldPlanTasks =
-    activeOtherPlan && replacedPlanDetail && replacedPlanDetail.head.id === activeOtherPlan.id
-      ? replacedPlanDetail.tasks
-      : null;
-
-  const projection = computeBudgetProjection({
-    numeric: snap.numeric,
-    completedTotal,
-    reservedTotal,
-    candidateNutrients,
-    ceilingTotal: ceiling,
-    replacingOldPlanId: activeOtherPlan?.id ?? null,
-    cycleId: targetCycleId,
-    oldPlanTasks,
-    directReservedExcludingOldPlan: activeOtherPlan
-      ? cycle?.document?.reservedExcludingPlan?.[activeOtherPlan.id] ?? null
-      : null,
-    directReleasedByOldPlan: activeOtherPlan
-      ? cycle?.document?.reservedByPlan?.[activeOtherPlan.id] ?? null
-      : null,
-    unknownLedgerOverride: initialUnknownBudget,
+  const rawBudgetEval = evaluateProspectiveBudgetForDraft({
+    planDetail,
+    actorId,
+    farmId: head.farm_id,
+    zoneId: head.zone_id,
+    profile,
+    cycle,
+    activePlansOnCycle: activePlans,
+    selectedReplacingPlanId,
+    replacedPlanDetail,
+    readError: previewReadError,
   });
 
-  const {
-    hasKnownLedger,
-    ceilingValid,
-    releaseBasisResolved,
-    releasedByOldPlan,
-    projectedTotal: projectedCompletedPlusReserved,
-    overCeiling: numericOverCeiling,
-  } = projection;
+  const budgetEval =
+    initialUnknownBudget && rawBudgetEval.isNumeric && head.state === 'DRAFT'
+      ? {
+          ...rawBudgetEval,
+          gateMode: 'blocked' as const,
+          canProceed: false,
+          canRetryRead: false,
+          reason: 'CPB_LEDGER_INCOMPLETE' as const,
+          title: 'Chưa đủ tổng dinh dưỡng chu kỳ đầy đủ từ máy chủ',
+          description:
+            'Không suy đoán hoặc hiển thị con số giả cho phần đã dùng/giữ chỗ khi phản hồi chưa cung cấp đầy đủ.',
+          preview: null,
+        }
+      : rawBudgetEval;
 
-  // R5 / R5b: Block numeric activation/supersede whenever cycle ceiling, ledger, or replacement release basis is missing, unconfirmed, or over-budget
+  const verifiedSupersedePlanId = snap.numeric
+    ? budgetEval.canProceed && budgetEval.preview?.operation === 'SUPERSEDE'
+      ? budgetEval.preview.replacement?.planId ?? null
+      : null
+    : selectedReplacingPlanId ?? otherActivePlansOnCycle[0]?.id ?? null;
+
+  const activeOtherPlan =
+    (verifiedSupersedePlanId
+      ? otherActivePlansOnCycle.find(
+          (p) => p.id.toLowerCase() === verifiedSupersedePlanId.toLowerCase()
+        )
+      : null) ??
+    (!snap.numeric ? otherActivePlansOnCycle[0] ?? null : null);
+
   const numericEligibilityBlocked = Boolean(
-    snap.numeric &&
-      (!ceilingValid ||
-        !hasKnownLedger ||
-        !releaseBasisResolved ||
-        !snap.profile.homogeneousConfirmed ||
-        numericOverCeiling)
+    snap.numeric && (isLoadingPreview || !budgetEval.canProceed)
   );
 
-  const canActivate = reviewedConfirmed && !isMutating && !numericEligibilityBlocked;
+  const canActivate =
+    head.state === 'DRAFT' &&
+    reviewedConfirmed &&
+    !isMutating &&
+    !isLoadingPreview &&
+    !numericEligibilityBlocked;
 
   const handleConfirmActivate = async () => {
     if (!canActivate) return;
@@ -175,7 +199,7 @@ export function CareDraftReviewAndAccept({
   };
 
   const handleConfirmSupersede = async () => {
-    if (!activeOtherPlan || numericEligibilityBlocked || !reviewedConfirmed || isMutating) return;
+    if (!activeOtherPlan || !canActivate) return;
     setModalError(null);
     const res = await onSupersedePlan(activeOtherPlan.id, planDetail);
     if (res.ok) setSupersedeOpen(false);
@@ -334,78 +358,22 @@ export function CareDraftReviewAndAccept({
             )}
           </section>
 
-          {/* Budget section for numeric or unknown ledger notice */}
+          {/* Budget section for numeric plans */}
           {snap.numeric && (
-            <section className="rounded-2xl border border-border bg-surface p-5 sm:p-6 shadow-xs space-y-4">
-              <h3 className="text-lg font-bold text-text">{t('Ngân sách chu kỳ — g chất dinh dưỡng / toàn khu')}</h3>
-
-              {!hasKnownLedger || !releaseBasisResolved || initialUnknownBudget ? (
-                <CareNoticeBanner
-                  tone="warning"
-                  icon="help"
-                  title={t('Chưa đủ số liệu tổng hợp ngân sách chu kỳ từ máy chủ')}
-                  description={
-                    !releaseBasisResolved && activeOtherPlan
-                      ? t(
-                          'Chưa xác định được phần dinh dưỡng còn SCHEDULED sẽ được giải phóng từ kế hoạch đang hiệu lực bị thay thế. Không tự trừ tổng lịch sử khi thiếu dữ liệu từng công việc.'
-                        )
-                      : t(
-                          'Không suy đoán hoặc hiển thị con số giả cho phần đã ghi nhận/đã dành khi phản hồi chưa cung cấp đầy đủ.'
-                        )
-                  }
-                />
-              ) : (
-                <div className="overflow-x-auto rounded-xl border border-border">
-                  <table className="w-full text-sm text-left">
-                    <thead className="bg-bg/70 text-xs text-text-secondary border-b border-border">
-                      <tr>
-                        <th className="py-2.5 px-3"></th>
-                        <th className="py-2.5 px-3 text-right">{t('Đã ghi nhận')}</th>
-                        <th className="py-2.5 px-3 text-right">{t('Đã dành')}</th>
-                        {activeOtherPlan && (
-                          <th className="py-2.5 px-3 text-right">{t('Giải phóng kế hoạch cũ (-)')}</th>
-                        )}
-                        <th className="py-2.5 px-3 text-right">{t('Thêm mới')}</th>
-                        <th className="py-2.5 px-3 text-right">
-                          {activeOtherPlan ? t('Dự kiến sau thay thế') : t('Dự kiến sau duyệt')}
-                        </th>
-                        <th className="py-2.5 px-3 text-right">{t('Giới hạn')}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/70">
-                      {(['N', 'P2O5', 'K2O'] as const).map((k) => {
-                        const label = k === 'P2O5' ? 'P₂O₅' : k === 'K2O' ? 'K₂O' : 'N';
-                        return (
-                          <tr key={k}>
-                            <td className="py-2.5 px-3 font-semibold text-text">{label}</td>
-                            <td className="py-2.5 px-3 text-right text-text">
-                              {formatDecimalDisplay(completedTotal?.[k], locale)} g
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-text">
-                              {formatDecimalDisplay(reservedTotal?.[k], locale)} g
-                            </td>
-                            {activeOtherPlan && (
-                              <td className="py-2.5 px-3 text-right font-medium text-status-success">
-                                -{formatDecimalDisplay(releasedByOldPlan[k], locale)} g
-                              </td>
-                            )}
-                            <td className="py-2.5 px-3 text-right font-semibold text-brand-primary">
-                              {formatDecimalDisplay(candidateNutrients[k], locale)} g
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-semibold text-text">
-                              {formatDecimalDisplay(projectedCompletedPlusReserved?.[k], locale)} g
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-semibold text-text">
-                              {ceiling ? `${formatDecimalDisplay(ceiling[k], locale)} g` : t('Chưa có giới hạn')}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
+            <CareProspectiveBudgetSection
+              evaluation={budgetEval}
+              isLoadingPreview={isLoadingPreview}
+              onRetryRead={onRetryPreviewRead}
+              onGoCycleReconcile={onGoCycleReconcile}
+              otherActivePlans={head.state === 'DRAFT' ? otherActivePlansOnCycle : []}
+              selectedReplacingPlanId={selectedReplacingPlanId}
+              onSelectReplacingPlanId={head.state === 'DRAFT' ? onSelectReplacingPlanId : undefined}
+              candidateLabel={t('Bản nháp này')}
+              fallbackCompletedTotal={completedTotal}
+              fallbackReservedTotal={reservedTotal}
+              fallbackCeilingTotal={ceiling}
+              fallbackNumeric={snap.numeric}
+            />
           )}
 
           {/* Evidence & technical disclosures BEFORE acceptance checkbox (policy invariant) */}
@@ -442,25 +410,17 @@ export function CareDraftReviewAndAccept({
             <section className="rounded-2xl border border-border bg-surface p-5 shadow-xs space-y-4">
               {numericEligibilityBlocked && (
                 <CareNoticeBanner
-                  tone="warning"
+                  tone={budgetEval.gateMode === 'blocked' ? 'warning' : 'error'}
                   icon="block"
                   title={
-                    numericOverCeiling
-                      ? t('Tổng dinh dưỡng dự kiến vượt ngưỡng trần chu kỳ')
-                      : t('Chưa thể kích hoạt kế hoạch bón phân định lượng')
+                    isLoadingPreview
+                      ? t('Đang kiểm tra ngân sách dự kiến từ máy chủ…')
+                      : t(budgetEval.title)
                   }
                   description={
-                    numericOverCeiling
-                      ? activeOtherPlan
-                        ? t(
-                            'Tổng đã ghi nhận + phần đã dành được giữ lại (sau khi giải phóng các việc còn SCHEDULED của kế hoạch cũ) + bản nháp mới vượt giới hạn chu kỳ.'
-                          )
-                        : t(
-                            'Tổng đã ghi nhận + đã dành + bản nháp mới vượt giới hạn chu kỳ. Hãy chỉnh sửa liều lượng hoặc hủy kế hoạch cũ trước.'
-                          )
-                      : t(
-                          'Thiếu ngưỡng giới hạn chu kỳ (ceiling), số liệu ngân sách hợp lệ hoặc thông tin phần giữ chỗ sẽ giải phóng từ máy chủ. Kế hoạch kiểm tra thủ công vẫn kích hoạt độc lập.'
-                        )
+                    isLoadingPreview
+                      ? t('Chưa thể kích hoạt hoặc thay thế cho đến khi nhận phản hồi ngân sách mới.')
+                      : t(budgetEval.description)
                   }
                 />
               )}
@@ -513,6 +473,8 @@ export function CareDraftReviewAndAccept({
                   >
                     {activeOtherPlan
                       ? t('Thay thế kế hoạch đang hiệu lực')
+                      : otherActivePlansOnCycle.length > 0 && snap.numeric
+                      ? t('Chọn kế hoạch để thay thế trước')
                       : isAiAdoptedDraft
                       ? t('Rà soát và kích hoạt')
                       : t('Xác nhận kích hoạt kế hoạch')}
@@ -623,12 +585,21 @@ export function CareDraftReviewAndAccept({
         onClose={() => setActivateConfirmOpen(false)}
       >
         <div className="space-y-4 text-sm text-text-secondary">
-          <div className="rounded-xl border border-dashed border-border p-3 text-xs">
-            {t('{0} công việc · {1} – {2}', [
-              String(snap.tasks.length),
-              formatIsoDateDisplay(snap.windowStart),
-              formatIsoDateDisplay(snap.windowEnd),
-            ])}
+          <div className="rounded-xl border border-dashed border-border p-3 text-xs space-y-1">
+            <p>
+              {t('{0} công việc · {1} – {2}', [
+                String(snap.tasks.length),
+                formatIsoDateDisplay(snap.windowStart),
+                formatIsoDateDisplay(snap.windowEnd),
+              ])}
+            </p>
+            {budgetEval.preview?.totals && budgetEval.ceilingBasisLabel && (
+              <p className="text-text-secondary">
+                {t(budgetEval.ceilingBasisLabel)} · N{' '}
+                {formatDecimalDisplay(budgetEval.preview.totals.projectedTotal.N, locale)} /{' '}
+                {formatDecimalDisplay(budgetEval.preview.totals.ceilingTotal.N, locale)} g
+              </p>
+            )}
           </div>
           <p>{t('Không tự bật nhắc Telegram và không gửi lệnh bơm.')}</p>
           <label className="min-h-[44px] flex items-center gap-2.5 text-sm text-text cursor-pointer">
@@ -672,9 +643,28 @@ export function CareDraftReviewAndAccept({
         )}
         onClose={() => setSupersedeOpen(false)}
       >
-        <p className="text-sm text-text">
-          {t('Kế hoạch cũ:')} <span className="font-mono text-xs">{activeOtherPlan?.id}</span>
-        </p>
+        <div className="space-y-2 text-sm text-text">
+          <p>
+            {t('Kế hoạch cũ:')} <span className="font-mono text-xs">{activeOtherPlan?.id}</span>
+            {activeOtherPlan?.version ? ` (v${activeOtherPlan.version})` : ''}
+          </p>
+          {budgetEval.preview?.totals && budgetEval.preview.operation === 'SUPERSEDE' && (
+            <div className="rounded-xl border border-dashed border-border p-3 text-xs text-text-secondary space-y-1">
+              <p>
+                {t('Giải phóng N/P₂O₅/K₂O:')}{' '}
+                {formatDecimalDisplay(budgetEval.preview.totals.releasedByReplacedPlan.N, locale)} /{' '}
+                {formatDecimalDisplay(budgetEval.preview.totals.releasedByReplacedPlan.P2O5, locale)} /{' '}
+                {formatDecimalDisplay(budgetEval.preview.totals.releasedByReplacedPlan.K2O, locale)} g
+              </p>
+              <p>
+                {t('Tổng dự kiến N/P₂O₅/K₂O:')}{' '}
+                {formatDecimalDisplay(budgetEval.preview.totals.projectedTotal.N, locale)} /{' '}
+                {formatDecimalDisplay(budgetEval.preview.totals.projectedTotal.P2O5, locale)} /{' '}
+                {formatDecimalDisplay(budgetEval.preview.totals.projectedTotal.K2O, locale)} g
+              </p>
+            </div>
+          )}
+        </div>
         <div className="flex flex-wrap justify-end gap-3 pt-2">
           <button
             type="button"
