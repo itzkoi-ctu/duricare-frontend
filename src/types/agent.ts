@@ -9,6 +9,12 @@ export interface InsufficientDataInfo {
   zoneCode?: string;
 }
 
+export interface CareAction {
+  schemaVersion: 'CHAT-CARE-1';
+  kind: 'OPEN_CARE_PLANNER';
+  windowDays: number | null;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -19,7 +25,10 @@ export interface ChatMessage {
   errorType?: '503' | 'timeout' | 'network' | 'rate' | 'general';
   retryQuestion?: string;
   retryContext?: { conversationId?: string; zoneCode?: string };
+  pairedQuestion?: string;
+  isHistorical?: boolean;
   toolsUsed?: ToolInvocation[];
+  careActions?: CareAction[];
   status?: string;
   insufficientDataInfo?: InsufficientDataInfo;
   citations?: StructuredCitationsEnvelope;
@@ -39,6 +48,7 @@ export interface AgentAskResponse {
   status?: string;
   insufficientDataInfo?: InsufficientDataInfo;
   toolsUsed?: ToolInvocation[];
+  careActions?: CareAction[];
   citations?: StructuredCitationsEnvelope;
 }
 
@@ -62,6 +72,7 @@ export interface AgentStoredMessage {
   content: string;
   modelUsed: string | null;
   toolsUsed: ToolInvocation[];
+  careActions?: CareAction[];
   latencyMs: number | null;
   createdAt: string;
   status?: string;

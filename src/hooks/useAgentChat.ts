@@ -58,13 +58,18 @@ export default function useAgentChat({
     try {
       const stored = await getConversationMessages(id, controller.signal);
       if (controller.signal.aborted) return;
+      let lastUserQuestion: string | undefined;
       setMessages(
         stored.map(message => {
+          if (message.role === 'USER') {
+            lastUserQuestion = message.content;
+          }
           const answer = parseAgentAnswer({
             answer: message.content,
             modelUsed: message.modelUsed ?? undefined,
             status: message.status,
             insufficientDataInfo: message.insufficientDataInfo,
+            careActions: message.careActions,
             citations: message.citations,
           });
           return {
@@ -72,7 +77,10 @@ export default function useAgentChat({
             role: message.role === 'USER' ? 'user' : 'assistant',
             content: message.role === 'USER' ? message.content : answer.answer,
             modelUsed: answer.modelUsed,
+            pairedQuestion: message.role === 'ASSISTANT' ? lastUserQuestion : undefined,
+            isHistorical: true,
             toolsUsed: message.toolsUsed,
+            careActions: message.role === 'ASSISTANT' ? answer.careActions ?? [] : [],
             createdAt: new Date(message.createdAt),
             status: message.status,
             insufficientDataInfo: message.insufficientDataInfo,
@@ -168,7 +176,10 @@ export default function useAgentChat({
               role: 'assistant',
               content: reply.answer,
               modelUsed: reply.modelUsed,
+              pairedQuestion: content,
+              isHistorical: false,
               toolsUsed: reply.toolsUsed ?? [],
+              careActions: reply.careActions ?? [],
               createdAt: new Date(),
               status: reply.status,
               insufficientDataInfo: reply.insufficientDataInfo,

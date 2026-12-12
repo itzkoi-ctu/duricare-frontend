@@ -5,6 +5,7 @@ import AgentConversationList from '../components/AgentConversationList';
 import AgentConversationSheet from '../components/AgentConversationSheet';
 import AgentIoTContextRail from '../components/agent/AgentIoTContextRail';
 import AgentIoTContextSheet from '../components/agent/AgentIoTContextSheet';
+import CareInlinePlannerDialog, { type CareInlinePlannerSeed } from '../components/chat/CareInlinePlannerDialog';
 import useAgentChat from '../hooks/useAgentChat';
 import useAgentConversations from '../hooks/useAgentConversations';
 import type { AgentConversation } from '../types/agent';
@@ -21,6 +22,7 @@ function AgentPageContent({ zoneCode, initialId }: { zoneCode?: string; initialI
   const history = useAgentConversations(chat.savedVersion);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
+  const [careSeed, setCareSeed] = useState<CareInlinePlannerSeed | null>(null);
   const [isContextOpen, setIsContextOpen] = useState<boolean>(() => {
     try {
       return localStorage.getItem('duricare_agent_context_open') !== 'false';
@@ -102,6 +104,7 @@ function AgentPageContent({ zoneCode, initialId }: { zoneCode?: string; initialI
           variant="full"
           chat={chat}
           disabled={history.deletingId !== null}
+          onOpenCarePlanner={setCareSeed}
           onOpenHistory={() => setSheetOpen(true)}
           onToggleContext={() => {
             if (typeof window !== 'undefined' && window.innerWidth < 1280) {
@@ -140,6 +143,14 @@ function AgentPageContent({ zoneCode, initialId }: { zoneCode?: string; initialI
           />
         </AgentIoTContextSheet>
       )}
+
+      {/* Shared Single Inline Care Planner Dialog */}
+      <CareInlinePlannerDialog
+        open={Boolean(careSeed)}
+        seed={careSeed}
+        currentConversationId={chat.conversationId}
+        onClose={() => setCareSeed(null)}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import client from './client';
 import type { AgentAskRequest, AgentAskResponse, AgentConversation, AgentStoredMessage } from '../types/agent';
 import { parseAgentAnswer } from '../utils/agentAnswer';
+import { parseCareActions } from '../utils/careActionParser';
 
 /**
  * POST /api/agent/ask
@@ -23,7 +24,13 @@ export async function getConversations(signal?: AbortSignal): Promise<AgentConve
 }
 
 export async function getConversationMessages(id: string, signal?: AbortSignal): Promise<AgentStoredMessage[]> {
-  return (await client.get<AgentStoredMessage[]>(`/agent/conversations/${encodeURIComponent(id)}/messages`, { signal })).data;
+  const raw = (await client.get<AgentStoredMessage[]>(`/agent/conversations/${encodeURIComponent(id)}/messages`, { signal })).data;
+  return Array.isArray(raw)
+    ? raw.map((message) => ({
+        ...message,
+        careActions: parseCareActions((message as { careActions?: unknown }).careActions),
+      }))
+    : [];
 }
 
 export async function deleteConversation(id: string): Promise<void> {

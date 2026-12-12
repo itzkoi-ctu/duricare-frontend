@@ -12,6 +12,8 @@ import MarkdownContent from './chat/MarkdownContent';
 import ChatbotAvatar from './ChatbotAvatar';
 import { isSystemRefusal, modelProviderLabel } from '../utils/agentAnswer';
 import { useLanguage } from '../i18n/useLanguage';
+import { useAuth } from '../hooks/useAuth';
+import CareInlinePlannerDialog, { type CareInlinePlannerSeed } from './chat/CareInlinePlannerDialog';
 import { getLocale, t } from '../i18n';
 import { useOptionalOverviewContext } from '../context/OverviewContext';
 
@@ -28,11 +30,28 @@ const TOOL_LABELS: Record<string, string> = {
   getCareHistory: 'Nhật ký',
   getAlerts: 'Cảnh báo',
   getZoneProfile: 'Hồ sơ khu vực',
+  prepareCarePlan: 'Chuẩn bị lịch',
 };
 
 export default function ChatPanel({ variant, zoneCode }: { variant: 'full' | 'compact'; zoneCode?: string }) {
   const chat = useAgentChat({ zoneCode });
-  return <ChatPanelView key={chat.conversationId ?? 'new'} variant={variant} chat={chat} />;
+  const [careSeed, setCareSeed] = useState<CareInlinePlannerSeed | null>(null);
+  return (
+    <>
+      <ChatPanelView
+        key={chat.conversationId ?? 'new'}
+        variant={variant}
+        chat={chat}
+        onOpenCarePlanner={setCareSeed}
+      />
+      <CareInlinePlannerDialog
+        open={Boolean(careSeed)}
+        seed={careSeed}
+        currentConversationId={chat.conversationId}
+        onClose={() => setCareSeed(null)}
+      />
+    </>
+  );
 }
 
 export function ChatPanelView({
@@ -41,6 +60,7 @@ export function ChatPanelView({
   onOpenHistory,
   onToggleContext,
   isContextOpen,
+  onOpenCarePlanner,
   disabled = false,
 }: {
   variant: 'full' | 'compact';
@@ -48,9 +68,13 @@ export function ChatPanelView({
   onOpenHistory?: () => void;
   onToggleContext?: () => void;
   isContextOpen?: boolean;
+  onOpenCarePlanner?: (seed: CareInlinePlannerSeed) => void;
   disabled?: boolean;
 }) {
   useLanguage();
+  const { user } = useAuth();
+  const canOpenCarePlanner = user?.role !== 'EXPERT' && Boolean(onOpenCarePlanner);
+  const entryCounterRef = useRef(0);
   const ov = useOptionalOverviewContext();
   const overviewZones = ov?.data?.zones ?? [];
 
@@ -182,7 +206,30 @@ export function ChatPanelView({
           </div>
 
           {/* Right Side / Mobile Row 2: Actions & Toggle Context */}
-          <div className="flex items-center gap-2 w-full lg:w-auto shrink-0">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
+            {canOpenCarePlanner && onOpenCarePlanner && (
+              <button
+                type="button"
+                data-testid="btn-open-care-planner-fallback"
+                onClick={() => {
+                  entryCounterRef.current += 1;
+                  onOpenCarePlanner({
+                    originConversationId: conversationId,
+                    chatZoneCode: zoneCode,
+                    userQuestion: '',
+                    windowDays: null,
+                    isHistorical: false,
+                    seedKey: `fallback:${conversationId ?? 'new'}:${entryCounterRef.current}`,
+                  });
+                }}
+                className="min-h-[44px] px-3 rounded-lg border border-[#cbd5e1] dark:border-border bg-white dark:bg-surface hover:bg-slate-50 dark:hover:bg-slate-800 text-[#1f5ca9] dark:text-sky-400 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[16px]">
+                  event_note
+                </span>
+                <span>{t('Lập lịch chăm sóc')}</span>
+              </button>
+            )}
             {onToggleContext && (
               <button
                 type="button"
@@ -414,6 +461,78 @@ export function ChatPanelView({
                   </>
                 )}
 
+                {/* Structured CHAT-CARE-1 Entry Card (Never derived from Markdown/HTML links) */}
+                {canOpenCarePlanner &&
+                  onOpenCarePlanner &&
+                  !message.isError &&
+                  message.careActions &&
+                  message.careActions.length === 1 &&
+                  message.careActions[0].schemaVersion === 'CHAT-CARE-1' &&
+                  message.careActions[0].kind === 'OPEN_CARE_PLANNER' && (
+                    <section
+                      data-testid="chat-care-entry-card"
+                      aria-label={t('Lập lịch chăm sóc')}
+                      className="rounded-xl border border-[#bfdbfe] dark:border-sky-800/60 bg-[#eff6ff]/80 dark:bg-sky-950/25 p-3.5 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            aria-hidden="true"
+                            className="material-symbols-outlined text-[18px] text-[#1f5ca9] dark:text-sky-400"
+                          >
+                            calendar_add_on
+                          </span>
+                          <span className="text-sm font-bold text-[#0f172a] dark:text-text">
+                            {t('Lập lịch chăm sóc')}
+                          </span>
+                        </div>
+                        {message.careActions[0].windowDays !== null && (
+                          <span
+                            data-testid="chat-care-entry-window-hint"
+                            className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white dark:bg-slate-800 border border-[#bfdbfe] dark:border-sky-800 text-[#1f5ca9] dark:text-sky-300"
+                          >
+                            {t('Gợi ý {0} ngày', [message.careActions[0].windowDays])}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                        {t(
+                          'Mở biểu mẫu chuẩn bị lập lịch với nông trại và khu vực xác nhận. Chưa tạo đề xuất AI hay lịch mới.'
+                        )}
+                      </p>
+                      {message.isHistorical && (
+                        <p
+                          data-testid="chat-care-entry-historical-note"
+                          className="text-[11px] text-slate-500 dark:text-slate-400"
+                        >
+                          {t('Lối chuẩn bị từ lịch sử hội thoại · Không phải trạng thái lịch hiện tại.')}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="btn-chat-care-entry-open"
+                        onClick={() => {
+                          entryCounterRef.current += 1;
+                          onOpenCarePlanner({
+                            messageId: message.id,
+                            originConversationId: conversationId,
+                            chatZoneCode: zoneCode,
+                            userQuestion: message.pairedQuestion ?? '',
+                            windowDays: message.careActions![0].windowDays,
+                            isHistorical: Boolean(message.isHistorical),
+                            seedKey: `${message.id}:${message.careActions![0].windowDays ?? 'null'}:${entryCounterRef.current}`,
+                          });
+                        }}
+                        className="min-h-[44px] px-4 rounded-lg bg-[#1f5ca9] hover:bg-[#184a87] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <span>{t('Mở biểu mẫu lập lịch')}</span>
+                        <span aria-hidden="true" className="material-symbols-outlined text-[16px]">
+                          arrow_forward
+                        </span>
+                      </button>
+                    </section>
+                  )}
+
                 {/* Footer Metadata */}
                 <div className="text-[11px] text-slate-400 dark:text-slate-500 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#f8f9fa] dark:border-border/30">
                   {message.modelUsed && (
@@ -549,6 +668,30 @@ export function ChatPanelView({
         conversationId={conversationId}
         messageId={citationModal.messageId}
       />
+
+      {!full && canOpenCarePlanner && onOpenCarePlanner && (
+        <button
+          type="button"
+          data-testid="btn-open-care-planner-compact-fallback"
+          onClick={() => {
+            entryCounterRef.current += 1;
+            onOpenCarePlanner({
+              originConversationId: conversationId,
+              chatZoneCode: zoneCode,
+              userQuestion: '',
+              windowDays: null,
+              isHistorical: false,
+              seedKey: `compact:${conversationId ?? 'new'}:${entryCounterRef.current}`,
+            });
+          }}
+          className="min-h-[44px] px-3 rounded-lg border border-border bg-surface hover:bg-surface-hover text-xs font-semibold text-[#1f5ca9] dark:text-sky-400 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <span aria-hidden="true" className="material-symbols-outlined text-[16px]">
+            event_note
+          </span>
+          <span>{t('Lập lịch chăm sóc')}</span>
+        </button>
+      )}
     </section>
   );
 }

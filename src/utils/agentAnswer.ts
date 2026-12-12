@@ -1,4 +1,5 @@
 import type { AgentAskResponse } from '../types/agent';
+import { parseCareActions } from './careActionParser';
 
 export function parseAgentAnswer(response: AgentAskResponse): AgentAskResponse {
   const prefix = response.answer.match(/^\[modelUsed=([^\]]+)\]\s*/);
@@ -6,6 +7,7 @@ export function parseAgentAnswer(response: AgentAskResponse): AgentAskResponse {
     ...response,
     answer: prefix ? response.answer.slice(prefix[0].length) : response.answer,
     modelUsed: prefix?.[1] ?? response.modelUsed,
+    careActions: parseCareActions(response.careActions),
   };
 }
 
