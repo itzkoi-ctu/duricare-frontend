@@ -73,7 +73,8 @@ export function ChatPanelView({
 }) {
   useLanguage();
   const { user } = useAuth();
-  const canOpenCarePlanner = user?.role !== 'EXPERT' && Boolean(onOpenCarePlanner);
+  const canOpenCarePlanner =
+    (user?.role === 'ADMIN' || user?.role === 'OWNER') && Boolean(onOpenCarePlanner);
   const entryCounterRef = useRef(0);
   const ov = useOptionalOverviewContext();
   const overviewZones = ov?.data?.zones ?? [];
