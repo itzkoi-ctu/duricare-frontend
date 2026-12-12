@@ -3431,5 +3431,20 @@
   "Công việc SCHEDULED thuộc kế hoạch cũ sẽ bị hủy ({0}):": "SCHEDULED tasks belonging to the old plan to be cancelled ({0}):",
   "Kế hoạch cũ hoàn chỉnh không có công việc SCHEDULED nào cần hủy.": "The complete old plan has no SCHEDULED tasks to cancel.",
   "Công việc đã hoàn thành trên kế hoạch cũ này được giữ nguyên: {0} lượt.": "Completed executions on this old plan remain preserved: {0} records.",
-  "Không thể đọc lại chi tiết kế hoạch cũ để đối chiếu công việc.": "Unable to read back the old plan details for task verification."
+  "Không thể đọc lại chi tiết kế hoạch cũ để đối chiếu công việc.": "Unable to read back the old plan details for task verification.",
+  "Phiên đăng nhập đã hết hạn hoặc không hợp lệ (401). Vui lòng đăng nhập lại trước khi mở lập lịch.": "Your session has expired or is invalid (401). Please sign in again before opening care scheduling.",
+  "Tài khoản hiện tại không có quyền đọc danh sách phạm vi cần thiết (403).": "Current account lacks permission to read the required scope list (403).",
+  "Kết nối bị gián đoạn hoặc quá thời gian khi tải danh sách phạm vi.": "Connection interrupted or timed out while loading the scope list.",
+  "Không thể tải danh sách khu vực của nông trại hiện hành.": "Unable to load zones for the current farm.",
+  "Dữ liệu nông trại hoặc khu vực trả về từ máy chủ không hợp lệ.": "Invalid farm or zone data returned from the server.",
+  "Phiên đăng nhập chưa sẵn sàng": "Sign-in session is not ready",
+  "Vui lòng đăng nhập lại trước khi mở quy trình lập lịch chăm sóc.": "Please sign in again before opening care scheduling.",
+  "Phiên Chủ vườn chưa có nông trại hợp lệ": "Owner session has no valid farm assignment",
+  "Tài khoản OWNER hiện thiếu hoặc không hợp lệ farmId nên không thể tải danh sách khu vực.": "This OWNER account has a missing or invalid farmId, so zones cannot be loaded.",
+  "Đang tải lại phạm vi…": "Reloading scope…",
+  "Thử tải lại danh sách": "Retry loading list",
+  "Đang tải danh sách phạm vi hiện hành…": "Loading current farm and zone scope…",
+  "Hiện chưa có nông trại nào khả dụng để lập lịch.": "No farms are currently available for scheduling.",
+  "Nông trại này hiện chưa có khu vực nào để lập lịch.": "This farm currently has no zones available for scheduling.",
+  "Danh sách khu vực từ máy chủ đang trống. Vui lòng tạo hoặc gán khu vực trước khi lập lịch.": "The zone list returned by the server is empty. Create or assign a zone before planning care."
 }

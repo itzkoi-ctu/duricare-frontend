@@ -3395,5 +3395,20 @@
   "Công việc SCHEDULED thuộc kế hoạch cũ sẽ bị hủy ({0}):": "Công việc SCHEDULED thuộc kế hoạch cũ sẽ bị hủy ({0}):",
   "Kế hoạch cũ hoàn chỉnh không có công việc SCHEDULED nào cần hủy.": "Kế hoạch cũ hoàn chỉnh không có công việc SCHEDULED nào cần hủy.",
   "Công việc đã hoàn thành trên kế hoạch cũ này được giữ nguyên: {0} lượt.": "Công việc đã hoàn thành trên kế hoạch cũ này được giữ nguyên: {0} lượt.",
-  "Không thể đọc lại chi tiết kế hoạch cũ để đối chiếu công việc.": "Không thể đọc lại chi tiết kế hoạch cũ để đối chiếu công việc."
+  "Không thể đọc lại chi tiết kế hoạch cũ để đối chiếu công việc.": "Không thể đọc lại chi tiết kế hoạch cũ để đối chiếu công việc.",
+  "Phiên đăng nhập đã hết hạn hoặc không hợp lệ (401). Vui lòng đăng nhập lại trước khi mở lập lịch.": "Phiên đăng nhập đã hết hạn hoặc không hợp lệ (401). Vui lòng đăng nhập lại trước khi mở lập lịch.",
+  "Tài khoản hiện tại không có quyền đọc danh sách phạm vi cần thiết (403).": "Tài khoản hiện tại không có quyền đọc danh sách phạm vi cần thiết (403).",
+  "Kết nối bị gián đoạn hoặc quá thời gian khi tải danh sách phạm vi.": "Kết nối bị gián đoạn hoặc quá thời gian khi tải danh sách phạm vi.",
+  "Không thể tải danh sách khu vực của nông trại hiện hành.": "Không thể tải danh sách khu vực của nông trại hiện hành.",
+  "Dữ liệu nông trại hoặc khu vực trả về từ máy chủ không hợp lệ.": "Dữ liệu nông trại hoặc khu vực trả về từ máy chủ không hợp lệ.",
+  "Phiên đăng nhập chưa sẵn sàng": "Phiên đăng nhập chưa sẵn sàng",
+  "Vui lòng đăng nhập lại trước khi mở quy trình lập lịch chăm sóc.": "Vui lòng đăng nhập lại trước khi mở quy trình lập lịch chăm sóc.",
+  "Phiên Chủ vườn chưa có nông trại hợp lệ": "Phiên Chủ vườn chưa có nông trại hợp lệ",
+  "Tài khoản OWNER hiện thiếu hoặc không hợp lệ farmId nên không thể tải danh sách khu vực.": "Tài khoản OWNER hiện thiếu hoặc không hợp lệ farmId nên không thể tải danh sách khu vực.",
+  "Đang tải lại phạm vi…": "Đang tải lại phạm vi…",
+  "Thử tải lại danh sách": "Thử tải lại danh sách",
+  "Đang tải danh sách phạm vi hiện hành…": "Đang tải danh sách phạm vi hiện hành…",
+  "Hiện chưa có nông trại nào khả dụng để lập lịch.": "Hiện chưa có nông trại nào khả dụng để lập lịch.",
+  "Nông trại này hiện chưa có khu vực nào để lập lịch.": "Nông trại này hiện chưa có khu vực nào để lập lịch.",
+  "Danh sách khu vực từ máy chủ đang trống. Vui lòng tạo hoặc gán khu vực trước khi lập lịch.": "Danh sách khu vực từ máy chủ đang trống. Vui lòng tạo hoặc gán khu vực trước khi lập lịch."
 }
