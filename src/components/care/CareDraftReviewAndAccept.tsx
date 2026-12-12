@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t, getLocale } from '../../i18n';
 import { GROWTH_STAGE_LABELS, type GrowthStage } from '../../types/zone';
+import type { CareAiExecutionChainView } from '../../types/careAiProposal';
 import type {
   CareApiErrorInfo,
   CarePlanDetail,
   CarePlanHeadRow,
   CareRuleSummary,
+  CareTaskRow,
   CycleRow,
   NutrientsDecimal,
   ProfileRevisionRow,
@@ -30,7 +32,17 @@ import { CareProspectiveBudgetSection } from './CareProspectiveBudgetSection';
 export function CareDraftReviewAndAccept({
   planDetail,
   replacedPlanDetail = null,
+  isLoadingReplacedPlan = false,
+  replacedPlanError = null,
+  onRetryReplacedPlanRead,
   activePlans,
+  workspaceTasks = [],
+  tasksHasMore = false,
+  onLoadMoreTasks,
+  executionChainsByTaskId = {},
+  executionChainLoadingIds = {},
+  executionChainErrorsByTaskId = {},
+  onReadTaskExecution,
   actorId = null,
   profile = null,
   cycle,
@@ -59,7 +71,17 @@ export function CareDraftReviewAndAccept({
 }: {
   planDetail: CarePlanDetail | null;
   replacedPlanDetail?: CarePlanDetail | null;
+  isLoadingReplacedPlan?: boolean;
+  replacedPlanError?: CareApiErrorInfo | null;
+  onRetryReplacedPlanRead?: (planId: string) => void;
   activePlans: CarePlanHeadRow[];
+  workspaceTasks?: CareTaskRow[];
+  tasksHasMore?: boolean;
+  onLoadMoreTasks?: () => void;
+  executionChainsByTaskId?: Record<string, CareAiExecutionChainView | null>;
+  executionChainLoadingIds?: Record<string, boolean>;
+  executionChainErrorsByTaskId?: Record<string, CareApiErrorInfo | null>;
+  onReadTaskExecution?: (taskId: string) => void;
   actorId?: number | string | null;
   profile?: ProfileRevisionRow | null;
   cycle: CycleRow | null;
@@ -98,6 +120,43 @@ export function CareDraftReviewAndAccept({
   const [cancelOpen, setCancelOpen] = useState(initialModal === 'cancel');
   const [cancelReason, setCancelReason] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
+
+  const selectedOldHead =
+    planDetail && selectedReplacingPlanId
+      ? activePlans.find(
+          (p) =>
+            p.state === 'ACTIVE' &&
+            p.id !== planDetail.head.id &&
+            p.id.toLowerCase() === selectedReplacingPlanId.toLowerCase()
+        ) ?? null
+      : planDetail && !planDetail.revision.snapshot.numeric
+      ? activePlans.find(
+          (p) =>
+            p.state === 'ACTIVE' &&
+            p.id !== planDetail.head.id &&
+            p.cycle_id === (cycle?.id ?? planDetail.head.cycle_id)
+        ) ?? null
+      : null;
+
+  const targetConsentSig = planDetail
+    ? `${planDetail.head.id}:${planDetail.head.version}:${selectedOldHead?.id ?? ''}:${selectedOldHead?.version ?? ''}`
+    : '';
+  const prevTargetConsentSigRef = useRef(targetConsentSig);
+  useEffect(() => {
+    const versionMismatchWithLoaded = Boolean(
+      selectedOldHead &&
+        replacedPlanDetail &&
+        replacedPlanDetail.head.id.toLowerCase() === selectedOldHead.id.toLowerCase() &&
+        replacedPlanDetail.head.version !== selectedOldHead.version
+    );
+    if (prevTargetConsentSigRef.current !== targetConsentSig || versionMismatchWithLoaded) {
+      prevTargetConsentSigRef.current = targetConsentSig;
+      setReviewedConfirmed(false);
+      setSupersedeOpen(false);
+      setActivateConfirmOpen(false);
+      setActivateModalConsent(false);
+    }
+  }, [targetConsentSig, selectedOldHead, replacedPlanDetail]);
 
   if (!planDetail) {
     return (
@@ -173,6 +232,24 @@ export function CareDraftReviewAndAccept({
       : null) ??
     (!snap.numeric ? otherActivePlansOnCycle[0] ?? null : null);
 
+  const hasVerifiedReplacedPlanTasks = Boolean(
+    activeOtherPlan &&
+      !isLoadingReplacedPlan &&
+      !replacedPlanError &&
+      replacedPlanDetail &&
+      replacedPlanDetail.head.id.toLowerCase() === activeOtherPlan.id.toLowerCase() &&
+      replacedPlanDetail.head.farm_id === head.farm_id &&
+      replacedPlanDetail.head.zone_id === head.zone_id &&
+      replacedPlanDetail.head.version === activeOtherPlan.version &&
+      replacedPlanDetail.head.state === 'ACTIVE' &&
+      (!snap.numeric ||
+        !budgetEval.preview?.replacement ||
+        (budgetEval.preview.replacement.planId === replacedPlanDetail.head.id.toLowerCase() &&
+          budgetEval.preview.replacement.version === replacedPlanDetail.head.version &&
+          budgetEval.preview.replacement.draftHash === replacedPlanDetail.revision.draft_hash)) &&
+      Array.isArray(replacedPlanDetail.tasks)
+  );
+
   const numericEligibilityBlocked = Boolean(
     snap.numeric && (isLoadingPreview || !budgetEval.canProceed)
   );
@@ -183,6 +260,10 @@ export function CareDraftReviewAndAccept({
     !isMutating &&
     !isLoadingPreview &&
     !numericEligibilityBlocked;
+
+  const canConfirmSupersede = Boolean(
+    canActivate && activeOtherPlan && hasVerifiedReplacedPlanTasks
+  );
 
   const handleConfirmActivate = async () => {
     if (!canActivate) return;
@@ -199,7 +280,7 @@ export function CareDraftReviewAndAccept({
   };
 
   const handleConfirmSupersede = async () => {
-    if (!activeOtherPlan || !canActivate) return;
+    if (!activeOtherPlan || !canConfirmSupersede) return;
     setModalError(null);
     const res = await onSupersedePlan(activeOtherPlan.id, planDetail);
     if (res.ok) setSupersedeOpen(false);
@@ -263,11 +344,14 @@ export function CareDraftReviewAndAccept({
                 <p className="text-xs font-semibold text-text-secondary">
                   {head.state === 'ACTIVE'
                     ? t('Kế hoạch đang hiệu lực')
+                    : head.state === 'CANCELLED'
+                    ? t('Kế hoạch đã hủy')
                     : t('Bản nháp · chưa tạo công việc')}
                 </p>
                 <h2 className="text-xl font-bold text-text">{snap.title}</h2>
                 <p className="text-sm text-text-secondary">
                   {formatIsoDateDisplay(snap.windowStart)} – {formatIsoDateDisplay(snap.windowEnd)} ·{' '}
+                  {t('Phiên bản v{0}', [head.version])} ·{' '}
                   {t('{0} cây thực tế', [snap.profile.treeCount])}
                   {matchedRule ? ` · ${matchedRule.ruleKey} ${t('bản {0}', [matchedRule.version])}` : ''}
                 </p>
@@ -340,7 +424,11 @@ export function CareDraftReviewAndAccept({
               </div>
             ) : (
               <div className="space-y-2">
-                <h3 className="text-sm font-bold text-text">{t('Danh sách công việc trong bản nháp')}</h3>
+                <h3 className="text-sm font-bold text-text">
+                  {head.state === 'DRAFT'
+                    ? t('Danh sách công việc trong bản nháp')
+                    : t('Danh sách công việc trong kế hoạch')}
+                </h3>
                 <ul className="divide-y divide-border rounded-xl border border-border">
                   {snap.tasks.map((task, idx) => (
                     <li key={task.taskId ?? idx} className="p-3.5 flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -368,13 +456,265 @@ export function CareDraftReviewAndAccept({
               otherActivePlans={head.state === 'DRAFT' ? otherActivePlansOnCycle : []}
               selectedReplacingPlanId={selectedReplacingPlanId}
               onSelectReplacingPlanId={head.state === 'DRAFT' ? onSelectReplacingPlanId : undefined}
-              candidateLabel={t('Bản nháp này')}
+              candidateLabel={head.state === 'DRAFT' ? t('Bản nháp này') : t('Kế hoạch này')}
               fallbackCompletedTotal={completedTotal}
               fallbackReservedTotal={reservedTotal}
               fallbackCeilingTotal={ceiling}
               fallbackNumeric={snap.numeric}
             />
           )}
+
+          {head.state !== 'DRAFT' && workspaceTasks.length > 0 && (() => {
+            const currentScheduledTasks = workspaceTasks.filter(
+              (item) =>
+                item.plan_id.toLowerCase() === head.id.toLowerCase() && item.state === 'SCHEDULED'
+            );
+            const completedHistoryTasks = workspaceTasks.filter(
+              (item) => item.state === 'COMPLETED'
+            );
+            const cancelledTasks = workspaceTasks.filter(
+              (item) => item.state === 'CANCELLED'
+            );
+            if (
+              currentScheduledTasks.length === 0 &&
+              completedHistoryTasks.length === 0 &&
+              cancelledTasks.length === 0
+            ) {
+              return null;
+            }
+            return (
+              <section
+                data-testid="active-plan-execution-summary"
+                className="rounded-2xl border border-border bg-surface p-5 shadow-xs space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-text">
+                    {t('Trạng thái công việc & lịch sử thực hiện từ máy chủ')}
+                  </h3>
+                  <CareBadge tone={head.state === 'ACTIVE' ? 'success' : 'neutral'}>
+                    {t('Chưa tự ghi nhận đã bón')}
+                  </CareBadge>
+                </div>
+
+                {tasksHasMore && (
+                  <div
+                    data-testid="workspace-tasks-partial-notice"
+                    className="rounded-xl border border-dashed border-border bg-bg/50 px-3 py-2 text-xs text-text-secondary flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span>
+                      {t(
+                        'Đang hiển thị trang hiện tại của danh sách công việc trong cửa sổ ngày (có thể chưa gồm toàn bộ lịch sử trên máy chủ).'
+                      )}
+                    </span>
+                    {onLoadMoreTasks && (
+                      <button
+                        type="button"
+                        data-testid="btn-load-more-workspace-tasks"
+                        onClick={onLoadMoreTasks}
+                        className="min-h-[44px] px-3 rounded-lg border border-border bg-surface hover:bg-surface-hover text-xs font-semibold text-text cursor-pointer"
+                      >
+                        {t('Tải thêm công việc')}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {currentScheduledTasks.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-text-secondary">
+                      {t('Công việc dự kiến của kế hoạch hiện hành ({0})', [
+                        String(currentScheduledTasks.length),
+                      ])}
+                    </p>
+                    <ul className="divide-y divide-border rounded-xl border border-border">
+                      {currentScheduledTasks.map((taskItem) => {
+                        const scheduledNutrients =
+                          taskItem.reservation ?? taskItem.approved_payload?.reservation ?? null;
+                        return (
+                          <li
+                            key={taskItem.id}
+                            data-testid={`active-scheduled-task-${taskItem.id}`}
+                            className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
+                          >
+                            <div>
+                              <p className="font-semibold text-text">
+                                {taskItem.approved_payload?.title ?? taskItem.id}
+                              </p>
+                              <p className="text-xs text-text-secondary">
+                                {formatIsoDateDisplay(taskItem.scheduled_date)}
+                                {taskItem.approved_payload?.totalProductGrams
+                                  ? ` · ${formatDecimalDisplay(taskItem.approved_payload.totalProductGrams, locale)} g`
+                                  : ''}
+                                {scheduledNutrients
+                                  ? ` · N ${formatDecimalDisplay(scheduledNutrients.N, locale)} / P₂O₅ ${formatDecimalDisplay(scheduledNutrients.P2O5, locale)} / K₂O ${formatDecimalDisplay(scheduledNutrients.K2O, locale)} g`
+                                  : ''}
+                              </p>
+                            </div>
+                            <CareBadge tone="info">{t('Dự kiến (SCHEDULED)')}</CareBadge>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {completedHistoryTasks.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-text-secondary">
+                      {t('Công việc COMPLETED trong lát cắt đang xem ({0})', [
+                        String(completedHistoryTasks.length),
+                      ])}
+                    </p>
+                    <ul className="divide-y divide-border rounded-xl border border-border">
+                      {completedHistoryTasks.map((taskItem) => {
+                        const chain = executionChainsByTaskId?.[taskItem.id] ?? null;
+                        const chainLoading = Boolean(executionChainLoadingIds?.[taskItem.id]);
+                        const chainError = executionChainErrorsByTaskId?.[taskItem.id] ?? null;
+                        const effectiveLeaf =
+                          chain && chain.effectiveExecutionId
+                            ? chain.entries.find(
+                                (entry) => entry.executionId === chain.effectiveExecutionId
+                              ) ?? null
+                            : null;
+                        const actualProducts = effectiveLeaf?.actuals.actualProducts ?? [];
+
+                        return (
+                          <li
+                            key={taskItem.id}
+                            data-testid={`preserved-completed-task-${taskItem.id}`}
+                            className="p-3 flex flex-col gap-2 text-xs sm:text-sm"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="font-semibold text-text">
+                                  {taskItem.approved_payload?.title ?? taskItem.id}
+                                </p>
+                                <p className="text-xs text-text-secondary">
+                                  {t('Ngày dự kiến')}: {formatIsoDateDisplay(taskItem.scheduled_date)}
+                                  {effectiveLeaf?.performedAt
+                                    ? ` · ${t('Thực hiện')}: ${formatIsoDateDisplay(
+                                        effectiveLeaf.performedAt.slice(0, 10)
+                                      )}`
+                                    : ''}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {effectiveLeaf?.correctsExecutionId && (
+                                  <CareBadge tone="info">{t('Hiệu chỉnh hiện hành')}</CareBadge>
+                                )}
+                                <CareBadge tone="success">
+                                  {t('Đã hoàn thành (COMPLETED)')}
+                                </CareBadge>
+                              </div>
+                            </div>
+
+                            {effectiveLeaf ? (
+                              <div
+                                data-testid={`completed-actual-details-${taskItem.id}`}
+                                className="rounded-lg bg-bg/60 border border-border/70 p-2.5 text-xs space-y-1.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-semibold text-text">
+                                    {t('Đóng góp thực tế toàn khu:')}{' '}
+                                    N {formatDecimalDisplay(effectiveLeaf.contribution.N, locale)} / P₂O₅{' '}
+                                    {formatDecimalDisplay(effectiveLeaf.contribution.P2O5, locale)} / K₂O{' '}
+                                    {formatDecimalDisplay(effectiveLeaf.contribution.K2O, locale)} g
+                                  </span>
+                                  <CareBadge
+                                    tone={
+                                      effectiveLeaf.factualValidation === 'VALIDATED'
+                                        ? 'success'
+                                        : 'warning'
+                                    }
+                                  >
+                                    {effectiveLeaf.factualValidation === 'VALIDATED'
+                                      ? t('Đã xác thực')
+                                      : t('Báo cáo thực tế; chưa xác minh theo khung')}
+                                  </CareBadge>
+                                </div>
+                                <p className="text-text-secondary">
+                                  {t('Số cây thực tế')}:{' '}
+                                  {formatDecimalDisplay(effectiveLeaf.actuals.actualTreeCount, locale)}
+                                  {' · '}
+                                  {actualProducts.length > 0
+                                    ? `${t('Sản phẩm thực tế (mỗi cây/lần)')}: ${actualProducts
+                                        .map(
+                                          (prod) =>
+                                            `${prod.productCode} ${formatDecimalDisplay(
+                                              prod.gramsPerTree,
+                                              locale
+                                            )} g/${t('cây')}`
+                                        )
+                                        .join(', ')}`
+                                    : t('Chưa có chi tiết sản phẩm thực tế trong bản ghi.')}
+                                </p>
+                              </div>
+                            ) : (
+                              <div
+                                data-testid={`completed-actual-unloaded-${taskItem.id}`}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-bg/50 border border-dashed border-border p-2.5 text-xs text-text-secondary"
+                              >
+                                <span>
+                                  {chainLoading
+                                    ? t('Đang đọc lượng thực tế từ máy chủ…')
+                                    : chainError
+                                    ? chainError.message
+                                    : chain
+                                    ? t('Chưa có bản ghi thực hiện hiệu hành trong chuỗi thực hiện.')
+                                    : t(
+                                        'Chưa tải lượng thực tế đã bón (danh sách công việc không kèm chi tiết thực hiện).'
+                                      )}
+                                </span>
+                                {onReadTaskExecution && !chainLoading && (
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-read-task-actual-${taskItem.id}`}
+                                    onClick={() => onReadTaskExecution(taskItem.id)}
+                                    className="min-h-[44px] px-3 rounded-lg border border-border bg-surface hover:bg-surface-hover font-semibold text-text cursor-pointer"
+                                  >
+                                    {chainError
+                                      ? t('Thử đọc lại lượng thực tế')
+                                      : t('Đọc lượng thực tế đã bón')}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {cancelledTasks.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-text-secondary">
+                      {t('Công việc dự kiến cũ đã hủy ({0})', [String(cancelledTasks.length)])}
+                    </p>
+                    <ul className="divide-y divide-border rounded-xl border border-border opacity-85">
+                      {cancelledTasks.map((taskItem) => (
+                        <li
+                          key={taskItem.id}
+                          data-testid={`superseded-cancelled-task-${taskItem.id}`}
+                          className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
+                        >
+                          <div>
+                            <p className="font-semibold text-text">
+                              {taskItem.approved_payload?.title ?? taskItem.id}
+                            </p>
+                            <p className="text-xs text-text-secondary">
+                              {formatIsoDateDisplay(taskItem.scheduled_date)}
+                            </p>
+                          </div>
+                          <CareBadge tone="neutral">{t('Đã hủy (CANCELLED)')}</CareBadge>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </section>
+            );
+          })()}
 
           {/* Evidence & technical disclosures BEFORE acceptance checkbox (policy invariant) */}
           <div className="space-y-3">
@@ -538,7 +878,9 @@ export function CareDraftReviewAndAccept({
             <div className="rounded-2xl border border-border bg-surface p-5 shadow-xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-base font-bold text-text">
-                  {t('Thông tin đã lưu trong bản nháp')}
+                  {head.state === 'DRAFT'
+                    ? t('Thông tin đã lưu trong bản nháp')
+                    : t('Nguồn gốc từ đề xuất AI')}
                 </h3>
                 <CareBadge tone="info">{t('Từ đề xuất AI')}</CareBadge>
               </div>
@@ -664,6 +1006,77 @@ export function CareDraftReviewAndAccept({
               </p>
             </div>
           )}
+          {activeOtherPlan && (() => {
+            if (!hasVerifiedReplacedPlanTasks || !replacedPlanDetail) {
+              return (
+                <div
+                  data-testid="supersede-tasks-unavailable"
+                  className="rounded-xl border border-status-error-border bg-status-error-bg p-3 text-xs space-y-2 text-text"
+                >
+                  <p className="font-semibold text-status-error">
+                    {isLoadingReplacedPlan
+                      ? t('Đang tải danh sách công việc đầy đủ của kế hoạch cũ…')
+                      : t('Chưa đọc hoặc chưa đối chiếu được danh sách công việc đầy đủ của kế hoạch cũ.')}
+                  </p>
+                  {replacedPlanError && (
+                    <p className="text-text-secondary">{replacedPlanError.message}</p>
+                  )}
+                  <p className="text-text-secondary">
+                    {t(
+                      'Không suy đoán là không có công việc bị ảnh hưởng khi thiếu dữ liệu kế hoạch cũ đầy đủ.'
+                    )}
+                  </p>
+                  {!isLoadingReplacedPlan && onRetryReplacedPlanRead && (
+                    <button
+                      type="button"
+                      data-testid="btn-retry-replaced-plan-read"
+                      onClick={() => onRetryReplacedPlanRead(activeOtherPlan.id)}
+                      className="min-h-[44px] px-3.5 rounded-lg border border-border bg-surface hover:bg-surface-hover text-xs font-semibold text-text cursor-pointer"
+                    >
+                      {t('Đọc lại danh sách công việc kế hoạch cũ')}
+                    </button>
+                  )}
+                </div>
+              );
+            }
+            const affectedScheduled = replacedPlanDetail.tasks.filter(
+              (item) => item.state === 'SCHEDULED'
+            );
+            const preservedCompleted = replacedPlanDetail.tasks.filter(
+              (item) => item.state === 'COMPLETED'
+            );
+            return (
+              <div
+                data-testid="supersede-affected-tasks"
+                className="rounded-xl border border-border bg-bg/60 p-3 text-xs space-y-2"
+              >
+                <p className="font-semibold text-text">
+                  {t('Công việc SCHEDULED thuộc kế hoạch cũ sẽ bị hủy ({0}):', [
+                    String(affectedScheduled.length),
+                  ])}
+                </p>
+                {affectedScheduled.length > 0 ? (
+                  <ul className="list-disc pl-4 space-y-1 text-text-secondary">
+                    {affectedScheduled.map((item) => (
+                      <li key={item.id}>
+                        {formatIsoDateDisplay(item.scheduled_date)} ·{' '}
+                        {item.approved_payload?.title ?? item.id}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-text-secondary">
+                    {t('Kế hoạch cũ hoàn chỉnh không có công việc SCHEDULED nào cần hủy.')}
+                  </p>
+                )}
+                <p className="text-text-secondary">
+                  {t('Công việc đã hoàn thành trên kế hoạch cũ này được giữ nguyên: {0} lượt.', [
+                    String(preservedCompleted.length),
+                  ])}
+                </p>
+              </div>
+            );
+          })()}
         </div>
         <div className="flex flex-wrap justify-end gap-3 pt-2">
           <button
@@ -675,7 +1088,7 @@ export function CareDraftReviewAndAccept({
           </button>
           <button
             type="button"
-            disabled={!canActivate}
+            disabled={!canConfirmSupersede}
             onClick={handleConfirmSupersede}
             className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
           >

@@ -262,7 +262,20 @@ export function useCareAiProposal({
     const scoped = loadScopedAiState(actorId, farmId, zoneId);
     pendingRef.current = scoped.pendingOp;
     setPendingOp(scoped.pendingOp);
-    return undefined;
+    if (!actorId || !farmId || !zoneId) {
+      return undefined;
+    }
+    const targetStorageKey = `duricare_ccpa_v1:a:${String(actorId)}:f:${farmId}:z:${zoneId}`;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== targetStorageKey) return;
+      const latest = loadScopedAiState(actorId, farmId, zoneId);
+      pendingRef.current = latest.pendingOp;
+      setPendingOp(latest.pendingOp);
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+    };
   }, [actorId, farmId, zoneId, fixtureState, scopeSignature, stopPolling]);
 
   // F2 + F4: Proposal URL navigation fence (A -> B, B <-> A back/forward) within the same actor/farm/zone
@@ -685,7 +698,7 @@ export function useCareAiProposal({
       }
 
       const existing =
-        pendingRef.current ?? loadScopedAiState(actorAtStart, farmAtStart, zoneAtStart).pendingOp;
+        loadScopedAiState(actorAtStart, farmAtStart, zoneAtStart).pendingOp ?? pendingRef.current;
       if (existing) {
         pendingRef.current = existing;
         setPendingOp(existing);
@@ -987,7 +1000,7 @@ export function useCareAiProposal({
       }
 
       const existing =
-        pendingRef.current ?? loadScopedAiState(actorAtStart, farmAtStart, zoneAtStart).pendingOp;
+        loadScopedAiState(actorAtStart, farmAtStart, zoneAtStart).pendingOp ?? pendingRef.current;
       if (existing) {
         pendingRef.current = existing;
         setPendingOp(existing);
@@ -1325,6 +1338,24 @@ export function useCareAiProposal({
 
       if (activeMutationRef.current !== null || isSubmitting || workspaceMutating) {
         return { ok: false };
+      }
+
+      const existing =
+        loadScopedAiState(actorAtStart, farmAtStart, zoneAtStart).pendingOp ?? pendingRef.current;
+      if (existing) {
+        pendingRef.current = existing;
+        setPendingOp(existing);
+        const lockErr: CareApiErrorInfo = {
+          status: 409,
+          code: existing.status === 'CONFLICT' ? 'CCPA_OPERATION_REUSE' : 'CCPA_PENDING_RECOVERY',
+          field: null,
+          retryable: false,
+          readbackRequired: existing.status !== 'CONFLICT',
+          message:
+            'Đang có thao tác AI chưa rõ kết quả hoặc xung đột. Hãy kiểm tra (readback) trước khi gửi lệnh mới.',
+        };
+        setAiError(lockErr);
+        return { ok: false, error: lockErr, uncertain: existing.status !== 'CONFLICT' };
       }
 
       const scopeGen = scopeGenRef.current;
@@ -2441,6 +2472,12 @@ export function useCareAiProposal({
     clearAiError: () => {
       aiErrorRef.current = null;
       setAiError(null);
+    },
+    clearAdoptedDraftDetail: () => {
+      draftGenRef.current += 1;
+      draftAbortRef.current?.abort();
+      setAdoptedDraftDetail(null);
+      setDraftReadError(null);
     },
   };
 }

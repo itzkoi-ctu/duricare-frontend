@@ -57,9 +57,10 @@ export function CareAiRequestPanel({
   initialEndDate?: string;
   initialDraft?: {
     objective: string;
-    windowStart: string;
-    windowEnd: string;
-    requestedKinds: CareTaskKind[];
+    windowStart?: string;
+    windowEnd?: string;
+    windowDaysHint?: number | null;
+    requestedKinds?: CareTaskKind[];
   } | null;
   onSubmitRequest: (params: {
     windowStart: string;
@@ -77,6 +78,13 @@ export function CareAiRequestPanel({
   onGoCycle: () => void;
 }) {
   const fromDateInputRef = useRef<HTMLInputElement | null>(null);
+  const initialHintDays =
+    typeof initialDraft?.windowDaysHint === 'number' &&
+    Number.isInteger(initialDraft.windowDaysHint) &&
+    initialDraft.windowDaysHint >= 1 &&
+    initialDraft.windowDaysHint <= 30
+      ? initialDraft.windowDaysHint
+      : null;
   const todayIso = initialStartDate ?? todayHoChiMinhDate();
   const [objective, setObjective] = useState(
     initialDraft?.objective ??
@@ -189,8 +197,12 @@ export function CareAiRequestPanel({
     cycleStartDate,
     cycleEndDate,
   });
+  const hintedDefaultEnd =
+    initialHintDays !== null
+      ? addDaysIsoDate(cycleDefaults.defaultStart, initialHintDays - 1)
+      : cycleDefaults.defaultEnd;
   const windowStart = windowStartOverride ?? cycleDefaults.defaultStart;
-  const windowEnd = windowEndOverride ?? cycleDefaults.defaultEnd;
+  const windowEnd = windowEndOverride ?? hintedDefaultEnd;
   const dateValidation = validateCareAiDateRange({
     windowStart,
     windowEnd,
@@ -198,6 +210,12 @@ export function CareAiRequestPanel({
     cycleStartDate,
     cycleEndDate,
   });
+  const hintConflictsCycle = Boolean(
+    initialHintDays !== null &&
+      windowEndOverride === null &&
+      dateValidation.lastInclusiveCycleDate &&
+      hintedDefaultEnd > dateValidation.lastInclusiveCycleDate
+  );
 
   const startFieldError = (() => {
     switch (dateValidation.startIssue) {
@@ -523,6 +541,34 @@ export function CareAiRequestPanel({
               )}
               <p>{t('Ngày theo giờ Việt Nam (UTC+7), bao gồm cả hai ngày.')}</p>
             </div>
+
+            {hintConflictsCycle && dateValidation.lastInclusiveCycleDate && (
+              <div data-testid="ai-window-hint-conflict">
+                <CareNoticeBanner
+                  tone="warning"
+                  role="alert"
+                  icon="date_range"
+                  title={t('Gợi ý {0} ngày vượt quá phạm vi chu kỳ hiện tại', [initialHintDays ?? ''])}
+                  description={t(
+                    'Chu kỳ hiện tại chỉ áp dụng đến hết {0}. Không tự rút ngắn cửa sổ ngày; hãy rút ngắn ngày kết thúc hoặc đối soát chu kỳ.',
+                    [formatIsoDateDisplay(dateValidation.lastInclusiveCycleDate)]
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWindowEndOverride(dateValidation.lastInclusiveCycleDate);
+                      setValidationError(null);
+                    }}
+                    className="min-h-[44px] px-4 rounded-lg bg-brand-primary text-white text-xs sm:text-sm font-semibold cursor-pointer mt-1"
+                  >
+                    {t('Điều chỉnh đến hết chu kỳ ({0})', [
+                      formatIsoDateDisplay(dateValidation.lastInclusiveCycleDate),
+                    ])}
+                  </button>
+                </CareNoticeBanner>
+              </div>
+            )}
 
             {validationError && (
               <CareNoticeBanner
