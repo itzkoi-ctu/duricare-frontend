@@ -1,6 +1,7 @@
 import { useLanguage } from '../../i18n/useLanguage';
 import { t } from '../../i18n';
 import type { ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import SessionLoading from './SessionLoading';
 
@@ -8,8 +9,9 @@ import SessionLoading from './SessionLoading';
 export default function SessionGate({ children }: { children: ReactNode }) {
   useLanguage();
   const { isLoading, restoreError, retryRestore } = useAuth();
+  const { pathname } = useLocation();
   if (isLoading) return <SessionLoading />;
-  if (restoreError) return (
+  if (restoreError && pathname !== '/') return (
     <main className="min-h-dvh flex items-center justify-center bg-bg text-text px-6">
       <div className="max-w-sm text-center space-y-5">
         <p role="alert">{t(restoreError)}</p>

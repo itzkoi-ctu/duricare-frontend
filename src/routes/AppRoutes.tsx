@@ -1,7 +1,7 @@
 import { useLanguage } from '../i18n/useLanguage';
 import { t } from '../i18n';
 import { lazy, Suspense } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import Shell from '../components/layout/Shell';
 import { OverviewProvider } from '../context/OverviewContext';
 import RequireAuth from '../components/auth/RequireAuth';
@@ -11,6 +11,7 @@ import AuthorizationNotice from '../components/auth/AuthorizationNotice';
 import ExpertShell from '../components/layout/ExpertShell';
 import { ToastProvider } from '../context/ToastContext';
 
+const PublicHomepage = lazy(() => import('../pages/PublicHomepage'));
 const DashboardPage = lazy(() => import('../pages/DashboardPage'));
 const CarePlansPage = lazy(() => import('../pages/CarePlansPage'));
 const ZoneDetailPage = lazy(() => import('../pages/ZoneDetailPage'));
@@ -39,6 +40,7 @@ const OwnerListPage = lazy(() => import('../pages/OwnerListPage'));
 const OwnerDetailPage = lazy(() => import('../pages/OwnerDetailPage'));
 
 import { useAuth } from '../hooks/useAuth';
+import { roleLanding } from '../utils/authNavigation';
 
 function LoadingFallback() {
   useLanguage();
@@ -73,13 +75,21 @@ function KnowledgeSourcesShell() {
 
 export default function AppRoutes() {
   useLanguage();
+  const { user, isAuthenticated, isLoading } = useAuth();
+  const unauthenticated = !isLoading && (!isAuthenticated || !user);
+  const roleDefault = user ? roleLanding(user.role) : '/';
+
   return (
     <ToastProvider>
       <Suspense fallback={<LoadingFallback />}>
         <AuthorizationNotice />
         <Routes>
           <Route path="/login" element={<LoginRoute><LoginPage /></LoginRoute>} />
+          {unauthenticated && <Route path="/" element={<PublicHomepage />} />}
           <Route element={<RequireAuth />}>
+            {user && roleDefault !== '/' && (
+              <Route path="/" element={<Navigate to={roleDefault} replace />} />
+            )}
             {/* EXPERT Profile Route */}
             <Route element={<RequireRole roles={['EXPERT']} />}>
               <Route element={<ExpertShell />}>
