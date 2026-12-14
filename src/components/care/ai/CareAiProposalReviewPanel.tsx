@@ -340,7 +340,12 @@ export function CareAiProposalReviewPanel({
         : null;
     return (
       <div className="space-y-4">
-        <CareAiStepRibbon currentStep={3} />
+        <CareAiStepRibbon
+          receiptStep={3}
+          stepNote={t(
+            'Bước 3 đã hoàn tất trong biên nhận tiếp nhận; trạng thái hiện tại của kế hoạch phụ thuộc kết quả đọc mới nhất từ máy chủ.'
+          )}
+        />
         {initialCancelRacedAdopted && (
           <CareNoticeBanner
             tone="warning"
@@ -348,22 +353,27 @@ export function CareAiProposalReviewPanel({
             icon="info"
             title={t('Đề xuất đã được tiếp nhận trước khi lệnh hủy có hiệu lực')}
             description={t(
-              'Bản nháp đã tồn tại trên hệ thống; hủy đề xuất không tự hủy hoặc xóa bản nháp đã tạo.'
+              'Kế hoạch từ lần tiếp nhận này đã tồn tại trên hệ thống; hủy đề xuất không tự hủy hoặc xóa kế hoạch đó.'
             )}
           />
         )}
-        <section className="rounded-2xl border border-border bg-surface p-6 max-w-3xl mx-auto space-y-4">
+        <section
+          data-testid="care-ai-adopted-receipt-card"
+          className="rounded-2xl border border-border bg-surface p-6 max-w-3xl mx-auto space-y-4"
+        >
           <div className="w-11 h-11 rounded-xl border border-status-success-border bg-status-success-bg text-status-success flex items-center justify-center">
             <span aria-hidden="true" className="material-symbols-outlined text-[24px]">
               check
             </span>
           </div>
-          <CareBadge tone="info">{t('Đã tạo bản nháp')}</CareBadge>
+          <CareBadge tone="info">{t('Đã tiếp nhận đề xuất')}</CareBadge>
           <h2 className="text-xl font-bold text-text">
-            {t('Đề xuất đã được lưu thành bản nháp')}
+            {t('Đề xuất đã được tiếp nhận vào kế hoạch')}
           </h2>
           <p className="text-sm text-text-secondary">
-            {t('Chưa tạo công việc, chưa giữ thêm dinh dưỡng và chưa gửi nhắc lịch.')}
+            {t(
+              'Đây là biên nhận của bước tiếp nhận. Kế hoạch có thể đã được kích hoạt, thay thế hoặc hủy sau đó. Mở kế hoạch để xem trạng thái hiện tại.'
+            )}
           </p>
           <CareAiTechnicalDisclosure
             proposalId={proposal.proposalId}
@@ -376,10 +386,11 @@ export function CareAiProposalReviewPanel({
           <div className="flex flex-wrap gap-3 pt-2">
             <button
               type="button"
+              data-testid="btn-open-adopted-plan"
               onClick={onOpenAdoptedDraft}
               className="min-h-[44px] px-5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold cursor-pointer"
             >
-              {t('Mở bản nháp để rà soát')}
+              {t('Mở kế hoạch và trạng thái hiện tại')}
             </button>
             {canPrepareNewRequest && (
               <button

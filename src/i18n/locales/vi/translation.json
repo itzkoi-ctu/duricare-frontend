@@ -3410,5 +3410,11 @@
   "Đang tải danh sách phạm vi hiện hành…": "Đang tải danh sách phạm vi hiện hành…",
   "Hiện chưa có nông trại nào khả dụng để lập lịch.": "Hiện chưa có nông trại nào khả dụng để lập lịch.",
   "Nông trại này hiện chưa có khu vực nào để lập lịch.": "Nông trại này hiện chưa có khu vực nào để lập lịch.",
-  "Danh sách khu vực từ máy chủ đang trống. Vui lòng tạo hoặc gán khu vực trước khi lập lịch.": "Danh sách khu vực từ máy chủ đang trống. Vui lòng tạo hoặc gán khu vực trước khi lập lịch."
+  "Danh sách khu vực từ máy chủ đang trống. Vui lòng tạo hoặc gán khu vực trước khi lập lịch.": "Danh sách khu vực từ máy chủ đang trống. Vui lòng tạo hoặc gán khu vực trước khi lập lịch.",
+  "Bước 3 đã hoàn tất trong biên nhận tiếp nhận; trạng thái hiện tại của kế hoạch phụ thuộc kết quả đọc mới nhất từ máy chủ.": "Bước 3 đã hoàn tất trong biên nhận tiếp nhận; trạng thái hiện tại của kế hoạch phụ thuộc kết quả đọc mới nhất từ máy chủ.",
+  "Kế hoạch từ lần tiếp nhận này đã tồn tại trên hệ thống; hủy đề xuất không tự hủy hoặc xóa kế hoạch đó.": "Kế hoạch từ lần tiếp nhận này đã tồn tại trên hệ thống; hủy đề xuất không tự hủy hoặc xóa kế hoạch đó.",
+  "Đã tiếp nhận đề xuất": "Đã tiếp nhận đề xuất",
+  "Đề xuất đã được tiếp nhận vào kế hoạch": "Đề xuất đã được tiếp nhận vào kế hoạch",
+  "Đây là biên nhận của bước tiếp nhận. Kế hoạch có thể đã được kích hoạt, thay thế hoặc hủy sau đó. Mở kế hoạch để xem trạng thái hiện tại.": "Đây là biên nhận của bước tiếp nhận. Kế hoạch có thể đã được kích hoạt, thay thế hoặc hủy sau đó. Mở kế hoạch để xem trạng thái hiện tại.",
+  "Mở kế hoạch và trạng thái hiện tại": "Mở kế hoạch và trạng thái hiện tại"
 }
