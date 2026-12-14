@@ -3446,5 +3446,11 @@
   "Đang tải danh sách phạm vi hiện hành…": "Loading current farm and zone scope…",
   "Hiện chưa có nông trại nào khả dụng để lập lịch.": "No farms are currently available for scheduling.",
   "Nông trại này hiện chưa có khu vực nào để lập lịch.": "This farm currently has no zones available for scheduling.",
-  "Danh sách khu vực từ máy chủ đang trống. Vui lòng tạo hoặc gán khu vực trước khi lập lịch.": "The zone list returned by the server is empty. Create or assign a zone before planning care."
+  "Danh sách khu vực từ máy chủ đang trống. Vui lòng tạo hoặc gán khu vực trước khi lập lịch.": "The zone list returned by the server is empty. Create or assign a zone before planning care.",
+  "Bước 3 đã hoàn tất trong biên nhận tiếp nhận; trạng thái hiện tại của kế hoạch phụ thuộc kết quả đọc mới nhất từ máy chủ.": "Step 3 completed in the adoption receipt; current plan status depends on the latest server read.",
+  "Kế hoạch từ lần tiếp nhận này đã tồn tại trên hệ thống; hủy đề xuất không tự hủy hoặc xóa kế hoạch đó.": "The plan from this adoption already exists on the server; cancelling the proposal does not automatically cancel or delete that plan.",
+  "Đã tiếp nhận đề xuất": "Proposal adopted",
+  "Đề xuất đã được tiếp nhận vào kế hoạch": "The proposal has been adopted into a plan",
+  "Đây là biên nhận của bước tiếp nhận. Kế hoạch có thể đã được kích hoạt, thay thế hoặc hủy sau đó. Mở kế hoạch để xem trạng thái hiện tại.": "This is a receipt of the adoption step. The plan may since have been activated, superseded, or cancelled. Open the plan to view its current status.",
+  "Mở kế hoạch và trạng thái hiện tại": "Open plan and current status"
 }

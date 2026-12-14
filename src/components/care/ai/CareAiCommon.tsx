@@ -25,9 +25,13 @@ export type CareAiStepIndex = 1 | 2 | 3 | 4;
 
 export function CareAiStepRibbon({
   currentStep,
+  receiptStep,
+  stepNote,
   onSelectStep,
 }: {
-  currentStep: CareAiStepIndex;
+  currentStep?: CareAiStepIndex;
+  receiptStep?: CareAiStepIndex;
+  stepNote?: string | null;
   onSelectStep?: (step: CareAiStepIndex) => void;
 }) {
   const steps: Array<{ step: CareAiStepIndex; label: string }> = [
@@ -43,10 +47,12 @@ export function CareAiStepRibbon({
       className="flex flex-wrap items-center gap-1.5 sm:gap-2 my-3"
     >
       {steps.map((item, idx) => {
-        const isCurrent = item.step === currentStep;
+        const isCurrent = currentStep !== undefined && item.step === currentStep;
+        const isReceiptCompleted =
+          currentStep === undefined && receiptStep !== undefined && item.step === receiptStep;
         return (
           <div key={item.step} className="flex items-center gap-1.5 sm:gap-2">
-            {onSelectStep && item.step < currentStep ? (
+            {onSelectStep && currentStep !== undefined && item.step < currentStep ? (
               <button
                 type="button"
                 onClick={() => onSelectStep(item.step)}
@@ -61,6 +67,8 @@ export function CareAiStepRibbon({
                 className={`inline-flex items-center min-h-[38px] sm:min-h-[40px] px-3 py-1.5 rounded-lg border text-xs sm:text-sm whitespace-nowrap ${
                   isCurrent
                     ? 'border-brand-primary bg-[#eff4ff] dark:bg-[#172c49] text-brand-primary font-semibold'
+                    : isReceiptCompleted
+                    ? 'border-status-success-border bg-status-success-bg/60 text-status-success font-semibold'
                     : 'border-border bg-surface text-text-secondary'
                 }`}
               >
@@ -78,6 +86,11 @@ export function CareAiStepRibbon({
           </div>
         );
       })}
+      {stepNote && (
+        <p data-testid="care-ai-receipt-step-note" className="w-full text-xs text-text-secondary mt-0.5">
+          {stepNote}
+        </p>
+      )}
     </nav>
   );
 }

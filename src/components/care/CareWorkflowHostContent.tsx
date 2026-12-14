@@ -877,7 +877,9 @@ export function CareWorkflowHostContent({
                     proposalId: currentProposal.proposalId.toLowerCase(),
                   });
                   setSection('review');
-                  await aiWorkspace.openAdoptedDraftForProposal(currentProposal);
+                  await aiWorkspace.openAdoptedDraftForProposal(currentProposal, {
+                    forceReload: true,
+                  });
                   if (isStale()) return;
                 }}
                 onViewExecutions={async () => {
